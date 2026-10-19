@@ -9,6 +9,19 @@ cmake-build-*/
 CMakeUserPresets.json
 .cache/
 
+# Original and translated game code must stay local, even outside build trees.
+*.iso
+*.gcm
+*.rvz
+*.dol
+*.rel
+*.elf
+*.o
+*.so
+*.dylib
+*.dll
+__pycache__/
+
 # OS
 .DS_Store
 Thumbs.db
