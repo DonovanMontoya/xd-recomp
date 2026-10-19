@@ -1,0 +1,165 @@
+#pragma once
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <unistd.h>
+namespace xd {
+inline constexpr char SettingsVersion[] = "0.6.0";
+namespace fs = std::filesystem;
+inline std::string trim(std::string s) {
+  auto a=s.find_first_not_of(" \t\r"), b=s.find_last_not_of(" \t\r");
+  return a==std::string::npos ? "" : s.substr(a,b-a+1);
+}
+// Retain unknown keys, comments, and bare patch-name lines in Dolphin profiles.
+class Ini {
+  fs::path path;
+  std::vector<std::string> lines;
+public:
+  explicit Ini(fs::path p):path(std::move(p)) {
+    std::ifstream f(path); std::string line;
+    if(!f && fs::exists(path)) throw std::runtime_error("Cannot read " + path.string());
+    while(std::getline(f,line)) lines.push_back(line);
+  }
+  std::string get(const std::string& section,const std::string& key,std::string fallback) const {
+    std::string current;
+    for(const auto& line:lines) {
+      auto s=trim(line);
+      if(s.starts_with('[') && s.ends_with(']')) current=s.substr(1,s.size()-2);
+      auto eq=s.find('=');
+      if(current==section && eq!=std::string::npos && trim(s.substr(0,eq))==key)
+        fallback=trim(s.substr(eq+1));
+    }
+    return fallback;
+  }
+  int number(const std::string& section,const std::string& key,int fallback,int lo,int hi) const {
+    try {return std::clamp(std::stoi(get(section,key,std::to_string(fallback))),lo,hi);}
+    catch(...) {return fallback;}
+  }
+  void set(const std::string& section,const std::string& key,const std::string& value) {
+    std::string current; bool inserted=false;
+    std::vector<std::string> out;
+    for(const auto& line:lines) {
+      auto s=trim(line);
+      if(s.starts_with('[') && s.ends_with(']')) {
+        if(current==section && !inserted) {out.push_back(key+" = "+value);inserted=true;}
+        current=s.substr(1,s.size()-2);
+      }
+      auto eq=s.find('=');
+      if(current==section && eq!=std::string::npos && trim(s.substr(0,eq))==key) {
+        if(!inserted) {out.push_back(key+" = "+value);inserted=true;}
+      } else out.push_back(line);
+    }
+    if(!inserted) {
+      if(current!=section) {out.push_back("");out.push_back("["+section+"]");}
+      out.push_back(key+" = "+value);
+    }
+    lines=std::move(out);
+  }
+  void save() const {
+    fs::create_directories(path.parent_path());
+    auto temporary=path; temporary += ".tmp-"+std::to_string(getpid());
+    std::ofstream f(temporary,std::ios::trunc);
+    if(!f) throw std::runtime_error("Cannot write " + temporary.string());
+    for(const auto& line:lines) f<<line<<'\n';
+    f.close();
+    if(!f) {fs::remove(temporary);throw std::runtime_error("Could not finish writing " + path.string());}
+    fs::rename(temporary,path);
+  }
+};
+struct Settings {
+#ifdef __APPLE__
+  std::string backend="Metal";
+#else
+  std::string backend="Vulkan";
+#endif
+  int scale=1, anisotropy=-1, volume=100, speed=0, framerate=0;
+  bool fullscreen=false, fps=true, vsync=true, textures=false, widescreen=false;
+  struct Option {const char* key;int value,lo,hi;};
+  std::vector<Option> options={
+    {"BattleSpeed",0,0,2},{"TextSpeed",0,0,2},{"SkipLogos",0,0,1},
+    {"CameraDistance",100,75,150},{"CameraSensitivity",100,25,200},{"FreeCamera",0,0,1},
+    {"UiScale",100,80,120},{"UiEdges",0,0,1},{"Music",100,0,100},{"Effects",100,0,100},
+    {"Cries",100,0,100},{"ReduceFlashes",0,0,1},{"ReduceShake",0,0,1},{"HighContrast",0,0,1},
+    {"SaveSlot",0,0,4},{"BackupMinutes",5,0,30},{"RecoveryMinutes",0,0,30},
+    {"DeadZone",15,0,50},{"PromptStyle",0,0,2},
+    {"CatchRate",0,0,3},{"SnagRetry",0,0,1},{"PurifySpeed",0,0,3},{"HmForget",0,0,1},
+    {"ExpRate",0,0,3},{"ExpShare",0,0,1},{"InfiniteItems",0,0,1},{"KeepMoney",0,0,1},
+    {"NoSpotEncounters",0,0,1},{"WalkThroughWalls",0,0,1}};
+  int& option(const std::string& key){for(auto& o:options)if(key==o.key)return o.value;throw std::runtime_error("Unknown option: "+key);}
+  int option(const std::string& key)const{for(auto& o:options)if(key==o.key)return o.value;throw std::runtime_error("Unknown option: "+key);}
+  void export_environment()const {
+    for(const auto& o:options){auto key=std::string("XD_")+o.key;setenv(key.c_str(),std::to_string(o.value).c_str(),1);}
+  }
+  static fs::path card_path(const fs::path& user,int slot) {
+    return slot==0?user/"GC/USA/Card A":user/"SaveSlots"/("slot-"+std::to_string(slot+1))/"USA";
+  }
+  static Settings load(const fs::path& user) {
+    Settings s; Ini own(user/"xd-settings.ini"), front(user/"config.ini"), gfx(user/"Config/GFX.ini"), main(user/"Config/Dolphin.ini");
+    auto configured=front.get("Video","backend",s.backend);
+#ifdef __APPLE__
+    if(configured=="Vulkan") configured="Metal";
+#endif
+    s.backend=own.get("Launcher","Renderer",configured);
+    s.scale=own.number("Launcher","Scale",1,1,6);
+    // Import existing resolution until a scale is explicitly saved by this menu.
+    if(own.get("Launcher","Scale","").empty()) {
+      auto resolution=front.get("Video","resolution","640x528");
+      const std::map<std::string,int> names={{"640x528",1},{"1280x720",2},{"1920x1080",3},{"2560x1440",4},{"3840x2160",6}};
+      if(auto it=names.find(resolution);it!=names.end())s.scale=it->second;
+      for(int scale=1;scale<=6;scale++)
+        if(resolution==std::to_string(640*scale)+"x"+std::to_string(528*scale))s.scale=scale;
+    }
+    s.fullscreen=front.get("Video","fullscreen","false")=="true";
+    s.fps=front.get("Video","show_fps_in_title","true")=="true";
+    s.vsync=gfx.get("Hardware","VSync","True")=="True";
+    s.anisotropy=gfx.number("Enhancements","MaxAnisotropy",-1,-1,4);
+    s.textures=gfx.get("Settings","HiresTextures","False")=="True";
+    s.framerate=own.number("Launcher","Framerate",0,0,1);
+    s.widescreen=own.get("Launcher","Widescreen","False")=="True";
+    s.volume=main.number("DSP","Volume",100,0,100);
+    auto speed=main.get("Core","EmulationSpeed","1.0");
+    s.speed=speed=="1.5"?1:speed=="2.0"?2:0;
+    for(auto& o:s.options)if(std::string(o.key)=="DeadZone")o.value=Ini(user/"Config/GCPadNew.ini").number("GCPad1","Main Stick/Dead Zone",15,0,50);
+    for(auto& o:s.options)o.value=own.number("Enhancements",o.key,o.value,o.lo,o.hi);
+    return s;
+  }
+  void save(const fs::path& user) const {
+    Ini own(user/"xd-settings.ini"), front(user/"config.ini"), gfx(user/"Config/GFX.ini"), main(user/"Config/Dolphin.ini"), game(user/"GameSettings/GXXE01.ini");
+    int previous_slot=own.number("Enhancements","SaveSlot",0,0,4);
+    for(const auto& o:options)own.set("Enhancements",o.key,std::to_string(std::clamp(o.value,o.lo,o.hi)));
+    // Slot 1 uses the existing card. Extra slots never replace its files.
+    if(option("SaveSlot")!=0 || previous_slot!=0) {
+      auto card=card_path(fs::absolute(user),option("SaveSlot"));fs::create_directories(card);
+      main.set("Core","GCIFolderAPath",option("SaveSlot")==0?"":card.string());
+    }
+    own.set("Launcher","Framerate",std::to_string(framerate));
+    own.set("Launcher","Widescreen",widescreen?"True":"False");
+    own.set("Launcher","Renderer",backend); own.set("Launcher","Scale",std::to_string(scale));
+    front.set("Video","resolution",std::to_string(640*scale)+"x"+std::to_string(528*scale));
+    // Upstream's frontend parser accepts Vulkan/OGL only. The selected Metal
+    // backend travels through --graphics; do not write an unreadable config.
+    front.set("Video","backend",backend=="Metal"?"Vulkan":backend);
+    front.set("Video","fullscreen",fullscreen?"true":"false");
+    front.set("Video","show_fps_in_title",fps?"true":"false");
+    gfx.set("Settings","AspectRatio",widescreen?"1":"2");
+    gfx.set("Settings","wideScreenHack","False");
+    gfx.set("Hardware","VSync",vsync?"True":"False");
+    gfx.set("Enhancements","MaxAnisotropy",std::to_string(anisotropy));
+    gfx.set("Settings","HiresTextures",textures?"True":"False");
+    main.set("DSP","Volume",std::to_string(volume));
+    main.set("Core","EmulationSpeed",speed==1?"1.5":speed==2?"2.0":"1.0");
+    game.set("Video_Settings","SafeTextureCacheColorSamples","0");
+    auto pad_path=user/"Config/GCPadNew.ini";
+    if(fs::is_regular_file(pad_path)) {
+      Ini pad(pad_path);pad.set("GCPad1","Main Stick/Dead Zone",std::to_string(option("DeadZone")));
+      pad.set("GCPad1","C-Stick/Dead Zone",std::to_string(option("DeadZone")));pad.save();
+    }
+    gfx.save();main.save();game.save();front.save();own.save();
+  }
+};
+}
