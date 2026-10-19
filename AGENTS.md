@@ -53,3 +53,25 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 - Save slots/backups use `saves.hpp`. Keep slot 1's existing card, separate extra
   slots, back up before restore, stage before retention pruning, and keep recovery
   snapshots separate from ordinary disk saves. Never autoload a snapshot.
+
+## Status and next steps (2026-10-19)
+
+- Settings 0.6.0 (gameplay options, cheats, Companion) is on `main` and was delivered to
+  the owner's Mac as `build/Pokemon-XD-Mac-Gameplay-Update.zip`. Not yet confirmed on the Mac.
+- In-game testing: `tests/ingame/run.sh STATE LOG` boots a saved state under Xvfb :105
+  (`.cache/ui-test/usr/bin/Xvfb :105`), and `tests/ingame/control.py` sends screenshot,
+  memory, pad, and state commands. Local states: `build/gameplay/lab.sav` (lab) and
+  `hall.sav` (controllable lab hallway). Only opening-area saves exist, so catch rate, snag
+  retry, purification, HM forgetting, spending, Poké Spots, and EXP effects are untested.
+  The owner can send a later Mac save.
+- Next, in order: add `interpret()` ranges for the camera/audio hooks in `camera.c` (or fix
+  hook skipping in ModernGekko upstream); PKHeX `.xk3` export/import from the Companion
+  (XD party Pokémon are already 0xC4-byte XK3 records); GPLv3 LICENSE before going public;
+  merge the Mac `.command` scripts into one installer; CI without a disc; a Windows build.
+- The owner must decide the release model: players rebuilding from their disc (current),
+  or shipping compiled game code. Generated modules stay private until then.
+- Instant text, intro skip, and 60 FPS work wait on the decompilation thread
+  (`xd-decomp`, branch `feat/recomp-support`). It is writing shared data headers and
+  collecting frame-counting, viewport/HUD, text, save, and floor findings in its
+  `build/recomp-findings.md`.
+- Avoid full module rebuilds while decomp builds are running; frontend-only builds are light.
