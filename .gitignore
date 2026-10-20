@@ -22,6 +22,21 @@ CMakeUserPresets.json
 *.dll
 __pycache__/
 
+# Private saves and local credentials, including accidentally misplaced inputs.
+*.sav
+*.gci
+*.raw
+*.srm
+*.state
+*.xk3
+.env
+.env.*
+!.env.example
+id_rsa
+id_ed25519
+*.p12
+*.pfx
+
 # OS
 .DS_Store
 Thumbs.db
