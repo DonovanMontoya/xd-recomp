@@ -4,6 +4,16 @@ Research baseline: 2026-10-20, retail USA GXXE01 only. Decomp source inspected r
 
 This is an implementation plan and static source audit, not a new decomp implementation. No game module build, decomp compiler/objdiff run, boot, frame measurement, native/fallback counter measurement, or Mac validation was performed. The host is Windows/PowerShell with WSL Ubuntu; the old Linux/Xvfb workflow is not evidence of verification here. No save or transferred state was loaded or changed. `frontend/camera.c` is owned by the hook implementation task and was only read.
 
+## Implementation status after review
+
+The analysis below retains its research baseline. Current `frontend/camera.c`
+selects hook/body and direct-caller interpreter ranges from `camera_ranges.h`;
+`tests/camera_ranges_audit.py` can reproduce/check them with the verified local
+DOL. The disc-free range test checks policy without that input. References below
+to adding coverage describe the baseline gap, now addressed for direct callers.
+Indirect dispatch, actual callbacks and feature behavior still require runtime
+measurements; the range implementation does not supply those results.
+
 ## Evidence conventions
 
 Paths below are relative to the **decomp** repository unless prefixed `recomp:`. All source references are pinned to the baseline above; `config/GXXE01/symbols.txt` supplies retail addresses and function sizes. Function ranges use exclusive ends. A source body demonstrates recovered semantics, not byte matching: `configure.py` still marks `time.cpp`, `video.cpp`, `renderModule.cpp`, `GSmsg.cpp`, `menuModel.cpp`, `menuFight.cpp`, `floorFieldCamera.cpp`, `wazaSequenceCamera.cpp`, and `fightSeqWazaseq.cpp` as `NonMatching`. Do not promote these units or claim retail equivalence from this document. Line anchors are given for the most consequential contracts and should be refreshed when updating the pin.
@@ -62,7 +72,7 @@ The following values come from `config/GXXE01/symbols.txt`; they are suitable in
 - `wazaSequenceSysUpdate`: `[801d3e6c,801d3fec)`; `_fightMainWaitFrameSub`: `[801ef5c8,801ef640)`; `GSgfxRenderModuleDoPostUpdate`: `[802b70d0,802b7194)`. The waza getter filter bounds are consistent with the named function; the module hook itself has no caller restriction.
 - `GSgfxVideoGetLastRenderTime=802ae808`, lock-rate setter hook `802aebd4`, pre-retrace hook `802af798`. These are shared scheduler surfaces; do not extend speed scaling to their other callers. Retrace callbacks have indirect VI ownership, so include the VI callback-dispatch boundary in coverage investigation.
 
-For each proposed return hook, verify register lifetime and actual callback PC convention against the pinned mod ABI/runtime. The menu hook assumes r3 retains the camera and callback PC identifies the caller; a C++ signature alone does not prove that. Any conditional skip via `enter_or_return` additionally needs verified `stwu r1` entry. Preserve r1, r2/r13, control/stack/status state, and non-XD mod behavior. Existing `recomp:frontend/gameplay.c::interpret` covers gameplay features but does not by itself establish coverage for camera/audio hooks.
+For each proposed return hook, verify register lifetime and actual callback PC convention against the pinned mod ABI/runtime. The menu hook assumes r3 retains the camera and callback PC identifies the caller; a C++ signature alone does not prove that. Any conditional skip via `enter_or_return` additionally needs verified `stwu r1` entry. Preserve r1, r2/r13, control/stack/status state, and non-XD mod behavior. Current camera/audio ranges supplement `recomp:frontend/gameplay.c::interpret`; neither static list alone establishes runtime observability.
 
 ## Shared layouts and Companion integration
 
@@ -74,7 +84,7 @@ The layouts remove the need to rediscover party/save offsets for Companion XK3 e
 
 ## Prioritized implementation and remaining research
 
-1. **Hook observability, recomp-owned:** add feature-specific interpret coverage for the engine/menu/message/scheduler/audio hook bodies and their verified caller boundaries; measure actual callbacks under fallback and native execution. Source semantics are available. The missing artifact is a DOL-backed call-site/dispatch coverage list, including VI indirect dispatch, not a new implementation of these decomp units.
+1. **Hook observability, recomp-owned:** validate the implemented feature-specific interpreter ranges for engine/menu/message/scheduler/audio hook bodies and direct callers; measure actual callbacks under fallback and native execution. Source semantics are available. The direct-call list is now recorded in `frontend/camera_ranges.h`; VI indirect dispatch and runtime coverage still need evidence, not a new implementation of these decomp units.
 2. **Instant text, recomp-owned:** retain +0x44 semantics, narrow eligibility and prove prompt/control-code behavior. Additional decomp scope, only if an observed failure demands it: `GSmsg.cpp::msgStepControl`, `_msgNextCode`/task lifetime and `app/msgctrl/msgctrl.cpp` caller policy. These functions/files already exist; the task is control-code and ownership audit, not claiming text is undecompiled.
 3. **60 Hz validation, recomp-owned:** use the recovered lock fields and leave physical time untouched. Remaining source audit is `GSgfxM/render.cpp` scheduling plus the module registration list/callbacks and `battleGrid/battleCamera.cpp` frame rounding; no broad new time/video decomp is necessary. Log render delta distributions and dropped presentations before advertising stability.
 4. **Battle speed, joint evidence task:** enumerate registered module tick/postUpdate consumers before retaining a global delta hook; trace camera time through `app/camera/camera.cpp::cameraUpdate` and `battleCamera.cpp`, and model/particle animation clocks through `wazaSequence/modelSequence.cpp`, `wazaSequenceEntry.cpp`, `GSmodel` and particle update registration. Those exact consumer contracts remain necessary to prove synchronized speed. Existing fight move handlers, WS_WAIT and waza seconds timeline already support a limited implementation. Preserve command ordering, RNG draw order, damage/status/turn outcomes and user input deadlines; do not repeatedly execute gameplay commands to obtain smoother animation.

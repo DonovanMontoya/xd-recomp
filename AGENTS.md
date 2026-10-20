@@ -54,24 +54,39 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   slots, back up before restore, stage before retention pruning, and keep recovery
   snapshots separate from ordinary disk saves. Never autoload a snapshot.
 
-## Status and next steps (2026-10-19)
+## Status and next steps (2026-10-20)
 
-- Settings 0.6.0 (gameplay options, cheats, Companion) is on `main` and was delivered to
-  the owner's Mac as `build/Pokemon-XD-Mac-Gameplay-Update.zip`. Not yet confirmed on the Mac.
-- In-game testing: `tests/ingame/run.sh STATE LOG` boots a saved state under Xvfb :105
-  (`.cache/ui-test/usr/bin/Xvfb :105`), and `tests/ingame/control.py` sends screenshot,
-  memory, pad, and state commands. Local states: `build/gameplay/lab.sav` (lab) and
-  `hall.sav` (controllable lab hallway). Only opening-area saves exist, so catch rate, snag
-  retry, purification, HM forgetting, spending, Poké Spots, and EXP effects are untested.
-  The owner can send a later Mac save.
-- Next, in order: add `interpret()` ranges for the camera/audio hooks in `camera.c` (or fix
-  hook skipping in ModernGekko upstream); PKHeX `.xk3` export/import from the Companion
-  (XD party Pokémon are already 0xC4-byte XK3 records); GPLv3 LICENSE before going public;
-  merge the Mac `.command` scripts into one installer; CI without a disc; a Windows build.
-- The owner must decide the release model: players rebuilding from their disc (current),
-  or shipping compiled game code. Generated modules stay private until then.
-- Instant text, intro skip, and 60 FPS work wait on the decompilation thread
-  (`xd-decomp`, branch `feat/recomp-support`). It is writing shared data headers and
-  collecting frame-counting, viewport/HUD, text, save, and floor findings in its
-  `build/recomp-findings.md`.
-- Avoid full module rebuilds while decomp builds are running; frontend-only builds are light.
+- Experimental alpha, Settings 0.6.0. `frontend/version.hpp` is authoritative.
+  Public distribution is superproject source and pinned submodule links only.
+  GPL-3.0-only terms and dependency notices are in `LICENSE` and `NOTICE.md`.
+  The bounded history/dependency review is recorded in `docs/publication-audit.md`;
+  do not extend its findings to recursive dependency contents or histories.
+- Camera/audio enhancement hooks now select interpreter ranges from
+  `frontend/camera_ranges.h`, including hook bodies and direct branch callers.
+  Static tests do not establish indirect dispatch coverage or in-game hook hits.
+  Keep new hooks and callers covered and measure actual execution.
+- `python3 scripts/check_portable.py` runs disc-free source and synthetic packaging
+  checks on Linux/WSL. `.github/workflows/disc-free.yml` defines hosted CI; local
+  success is not a hosted run result. No game boot is performed by this suite.
+- `scripts/Install Mac.command` updates an existing extraction/module build;
+  it rebuilds runtime/settings and packages the private app. Root
+  `Setup Mac.command` requires an ignored bundled dtk absent from a plain clone.
+  Follow manual extraction/build steps in README and `docs/mac-installation.md`.
+  Current Mac build, launcher/input, text, Metal and gameplay remain unverified.
+- Historical local gameplay reached the lab after the opening VR battle and
+  exercised ordinary saving. Save reload, full playthrough and later-game cheat
+  effects remain unverified. No new boot/frame/performance result is implied by
+  release-readiness checks. Keep historical evidence distinct from current checks.
+- `tests/ingame/run.sh STATE LOG` and `control.py` provide the earlier Linux/Xvfb
+  automation workflow. States and captures are private ignored inputs/outputs,
+  not fixtures supplied by a clone. Do not assume a current runtime or later save.
+- Priorities: measure hook observability and current Mac behavior; validate text,
+  timing, battle speed, later-game cheats, save reload and guarded Companion edits;
+  implement endian-safe `.xk3` export then validated import; broaden widescreen/HUD
+  coverage, improve fresh-machine setup and establish a Windows build.
+- Use `docs/decomp-integration.md` for published timing, text, camera and layout
+  findings. These remove broad decomp prerequisites, but do not prove hook/runtime
+  correctness. `docs/player-features.md` carries feature acceptance scenarios.
+- Avoid full module rebuilds while decomp builds are running; frontend-only builds
+  are light. Generated modules and packaged apps stay private; source licensing
+  does not establish eligibility for a game binary release.

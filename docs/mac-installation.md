@@ -1,4 +1,4 @@
-# Mac source installer and disc-free checks
+# Mac existing-build updater and disc-free checks
 
 `frontend/version.hpp` is the authoritative settings version. Change it once;
 `settings.hpp`, `scripts/version.py`, the private app's Info.plist, and installer
@@ -21,15 +21,11 @@ module or downloads one. `Update Mac Settings.command` is a compatibility alias.
 `Fix Mac Text.command` invokes the same installer in configuration-repair mode;
 it backs up the dedicated GXXE01.ini before an atomic replacement.
 
-Source update bundles can contain a top-level `Update Mac Settings.command` and
-`payload/frontend/*` plus `payload/scripts/{xd.py,package_mac.py,version.py,install_mac.py}`.
-Use the current wrapper; the old wrapper does not know about the shared version.
-Include only the frontend source files (.c, .cpp, .h, .hpp, .cmake) and their .md audit notes. The wrapper runs
-the bundled installer and asks for the existing checkout. For command-line use:
-
-```
-python3 payload/scripts/install_mac.py --project /path/to/xd-recomp --payload payload
-```
+Use the manual dependency initialization, dtk extraction, verification and build
+steps in [README](../README.md) for a source clone. Root `Setup Mac.command`
+is historical private setup: its ignored `extern/dtk` bundle is not supplied by
+a clone. It is not the public fresh-machine entrypoint. The shared installer is
+the current update path; historical private ZIP deliveries are not required.
 
 Updates retain the previous app and changed source files under ignored
 `build/installer-backup/<timestamp>`. On build, package, or version-check failure,
@@ -44,8 +40,9 @@ installer does not touch Dolphin profiles or restore saves.
 The generated `build/mac/Pokemon XD.app` includes extracted disc assets and a
 native game module. It is private and must never be uploaded as a public release.
 The CI workflow only checks source and synthetic fixtures and uploads no app or
-artifact. Public release still requires licensing/release-model decisions and
-real Mac validation; this change does not establish public binary eligibility.
+artifact. The public source terms are [GPL-3.0-only](../LICENSE), with
+[dependency notices](../NOTICE.md). Real Mac validation remains pending; these
+terms and checks do not establish public binary eligibility.
 
 Run `python3 scripts/check_portable.py` on Linux/WSL with Python 3, Bash, and a
 C++20 compiler. It uses only the pinned nonrecursive ModernGekko source checkout,
