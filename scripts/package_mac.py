@@ -8,7 +8,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SETTINGS_VERSION = "0.5.0"
+from version import settings_version
+
+SETTINGS_VERSION = settings_version(ROOT)
 
 
 def main():
@@ -70,7 +72,7 @@ exec "$xd_contents/MacOS/xd-settings" \\
             "CFBundleIdentifier": "local.pokemon-xd-recomp",
             "CFBundleName": "Pokemon XD", "CFBundleDisplayName": "Pokémon XD",
             "CFBundleExecutable": "PokemonXD", "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": SETTINGS_VERSION, "CFBundleVersion": "7",
+            "CFBundleShortVersionString": SETTINGS_VERSION, "CFBundleVersion": SETTINGS_VERSION,
             "LSMinimumSystemVersion": "11.0", "NSHighResolutionCapable": True,
         }, output)
     # This private application is built from the owner's disc and is not notarized.

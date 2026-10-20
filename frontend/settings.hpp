@@ -1,4 +1,5 @@
 #pragma once
+#include "version.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -9,7 +10,6 @@
 #include <vector>
 #include <unistd.h>
 namespace xd {
-inline constexpr char SettingsVersion[] = "0.6.0";
 namespace fs = std::filesystem;
 inline std::string trim(std::string s) {
   auto a=s.find_first_not_of(" \t\r"), b=s.find_last_not_of(" \t\r");
