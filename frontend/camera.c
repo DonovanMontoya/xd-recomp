@@ -243,8 +243,34 @@ static ModernGekkoModDesc descriptor={
     .display_name="XD enhancements",.hooks=hooks,.patches=patches
 };
 #include "gameplay.c"
+#include "camera_ranges.h"
+
+/* Select from the actual descriptor, including Companion battle tracking.
+ * Return hooks need both the entry and the caller/return PC observable. */
+static void camera_interpret(void){
+    for(size_t i=0;i<sizeof(camera_ranges)/sizeof(camera_ranges[0]);i++){
+        uint32_t address=camera_ranges[i].address;int enabled=0;
+        for(unsigned j=0;j<descriptor.num_hooks;j++)enabled|=hooks[j].address==address;
+        for(unsigned j=0;j<descriptor.num_patches;j++)enabled|=patches[j].address==address;
+        if(enabled)interpret(camera_ranges[i].ranges);
+    }
+    if(*interpreted){
+        const char* existing=getenv("STATICRECOMP_FALLBACK_RANGES");
+        size_t n=(existing?strlen(existing):0)+strlen(interpreted)+2;
+        char* ranges=malloc(n);
+        if(!ranges){fprintf(stderr,"[xd-enhancements] cannot allocate observation ranges\n");abort();}
+        snprintf(ranges,n,"%s%s%s",existing?existing:"",existing && *existing?",":"",interpreted);
+#ifdef _WIN32
+        int error=_putenv_s("STATICRECOMP_FALLBACK_RANGES",ranges);
+#else
+        int error=setenv("STATICRECOMP_FALLBACK_RANGES",ranges,1);
+#endif
+        if(error){free(ranges);abort();}
+        free(ranges);
+    }
+}
 MODERNGEKKO_MOD_EXPORT const ModernGekkoModDesc* moderngekko_get_mod(void){
-    descriptor.num_hooks=0;descriptor.num_patches=0;
+    descriptor.num_hooks=0;descriptor.num_patches=0;interpreted[0]=0;
     const char* wide=getenv("XD_WIDESCREEN");
     const char* fps=getenv("XD_60FPS");
     if(wide && strcmp(wide,"1")==0) {
@@ -289,6 +315,7 @@ MODERNGEKKO_MOD_EXPORT const ModernGekkoModDesc* moderngekko_get_mod(void){
 #undef RET
 #undef PATCH
     gameplay_hooks();
+    camera_interpret();
     fprintf(stderr,"[xd-enhancements] hooks=%u text=%d battle=%d free-camera=%d\n",descriptor.num_hooks,text_speed,battle_speed,free_camera);
     return &descriptor;
 }

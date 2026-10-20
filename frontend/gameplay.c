@@ -355,9 +355,12 @@ static void wall_hit(CPUState* c){if(walls && read32(c,c->gpr[30]+0x18)==0x64){c
  * Its interpreter checks every instruction, so each enabled feature asks for
  * the hooked functions and their callers to be interpreted. The runtime reads
  * this list when its core starts, after mods load. Ranges are original code. */
-static char interpreted[2048];
+static char interpreted[16384];
 static void interpret(const char* ranges){
     size_t n=strlen(interpreted);
+    if(strlen(ranges)+(n?1:0)>=sizeof(interpreted)-n){
+        fprintf(stderr,"[xd-enhancements] observation range capacity exceeded\n");abort();
+    }
     snprintf(interpreted+n,sizeof(interpreted)-n,"%s%s",n?",":"",ranges);
 }
 static void gameplay_hooks(void){
@@ -369,7 +372,7 @@ static void gameplay_hooks(void){
     exp_rate=option("ExpRate",0,0,3);exp_share=option("ExpShare",0,0,1);
     infinite_items=option("InfiniteItems",0,0,1);keep_money=option("KeepMoney",0,0,1);
     no_spot_encounters=option("NoSpotEncounters",0,0,1);use_count=0;
-    interpreted[0]=0;
+
     // WS_BALL_THROW, WS_HP_DEC, WS_GET_EXP.
     if(catch_rate){ADD(0x80219558u,catch_value);interpret("8021920C-80219878");}
     if(snag_retry){ADD(0x80215908u,shadow_damage);interpret("80215758-80215BD8");}
@@ -404,11 +407,7 @@ static void gameplay_hooks(void){
     if(*live_dir){ADD(0x8005C914u,live_tick);interpret("8005C914-8005C9B4");}
     // _peopleAdjustPositionSub.
     if(*live_dir && walls_enabled){ADD(0x8029F760u,wall_hit);interpret("8029F528-8029F9A0");}
-    if(*interpreted) {
-        const char* existing=getenv("STATICRECOMP_FALLBACK_RANGES");char ranges[4096];
-        snprintf(ranges,sizeof(ranges),"%s%s%s",existing?existing:"",existing && *existing?",":"",interpreted);
-        setenv("STATICRECOMP_FALLBACK_RANGES",ranges,1);
-    }
+
 #undef ADD
 #undef RET
 #undef PATCH
