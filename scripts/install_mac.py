@@ -44,7 +44,7 @@ def install(project, payload=None):
             sources += [payload / 'scripts' / name for name in
                         ('xd.py', 'package_mac.py', 'version.py', 'install_mac.py')]
             for source in sources:
-                if not source.is_file() or source.suffix not in ('.c', '.cpp', '.hpp', '.cmake', '.py'):
+                if not source.is_file() or source.suffix not in ('.c', '.cpp', '.h', '.hpp', '.cmake', '.py', '.md'):
                     raise RuntimeError(f'Invalid or missing source payload: {source}')
                 relative = source.relative_to(payload)
                 target = project / relative

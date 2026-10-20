@@ -18,6 +18,12 @@ def main():
     run(sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'packaging_test.py', '-v')
     for path in (ROOT / 'scripts').glob('*.command'):
         run('bash', '-n', path)
+    for name in ('camera', 'enhancements', 'gameplay', 'camera_ranges'):
+        executable = OUT / name
+        run(os.environ.get('CC', 'gcc'), '-std=c11',
+            '-I', ROOT / 'lib/ModernGekko/include',
+            ROOT / f'tests/{name}_test.c', '-lm', '-o', executable)
+        run(executable)
     for name in ('settings', 'saves', 'widescreen'):
         sources = [ROOT / f'tests/{name}_test.cpp']
         if name == 'settings':

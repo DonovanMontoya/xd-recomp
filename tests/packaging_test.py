@@ -92,6 +92,8 @@ class PackagingTests(unittest.TestCase):
                 for name in ('xd.py', 'package_mac.py', 'version.py', 'install_mac.py'):
                     (root / 'scripts' / name).write_text('old' if root == project else 'new')
             (payload / 'frontend/new.hpp').write_text('// new')
+            (payload / 'frontend/camera_ranges.h').write_text('// hook ranges')
+            (payload / 'frontend/camera_ranges.md').write_text('Hook audit notes')
             module = project / 'build/module/gGXXE01_recomp.dylib'
             module.parent.mkdir(parents=True)
             module.write_text('synthetic private module')
@@ -125,6 +127,7 @@ class PackagingTests(unittest.TestCase):
                         install_mac.install(project, payload)
                     self.assertEqual((project / 'scripts/xd.py').read_text(), 'old')
                     self.assertFalse((project / 'frontend/new.hpp').exists())
+                    self.assertFalse((project / 'frontend/camera_ranges.h').exists())
                     self.assertEqual(app.exists(), existing)
                     if existing:
                         self.assertEqual((app / 'marker').read_text(), 'old app')
@@ -132,6 +135,8 @@ class PackagingTests(unittest.TestCase):
                     install_mac.install(project, payload)
                     self.assertEqual((app / 'marker').read_text(), 'new app')
                     self.assertEqual((project / 'scripts/xd.py').read_text(), 'new')
+                    self.assertEqual((project / 'frontend/camera_ranges.h').read_text(), '// hook ranges')
+                    self.assertEqual((project / 'frontend/camera_ranges.md').read_text(), 'Hook audit notes')
                 self.assertEqual(user.read_text(), 'untouched save sentinel')
                 self.assertFalse(any('module' in call or 'build' in call for call in calls))
 

@@ -24,7 +24,7 @@ it backs up the dedicated GXXE01.ini before an atomic replacement.
 Source update bundles can contain a top-level `Update Mac Settings.command` and
 `payload/frontend/*` plus `payload/scripts/{xd.py,package_mac.py,version.py,install_mac.py}`.
 Use the current wrapper; the old wrapper does not know about the shared version.
-Include only the frontend source files (.c, .cpp, .hpp, .cmake). The wrapper runs
+Include only the frontend source files (.c, .cpp, .h, .hpp, .cmake) and their .md audit notes. The wrapper runs
 the bundled installer and asks for the existing checkout. For command-line use:
 
 ```
@@ -49,7 +49,8 @@ real Mac validation; this change does not establish public binary eligibility.
 
 Run `python3 scripts/check_portable.py` on Linux/WSL with Python 3, Bash, and a
 C++20 compiler. It uses only the pinned nonrecursive ModernGekko source checkout,
-compiles the existing settings, saves, and widescreen tests, syntax-checks Mac
+compiles the existing settings, saves, widescreen, camera, enhancements, gameplay,
+and camera range tests, syntax-checks Mac
 wrappers, and tests version consistency plus synthetic installer/package success
 and rollback. No discs, extraction, generated code, module, saves, or game boot
 are needed. Tests write executables only under ignored `build/portable-tests`.
