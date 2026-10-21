@@ -4,10 +4,12 @@ from http.server import ThreadingHTTPServer
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -155,6 +157,32 @@ class SetupTests(unittest.TestCase):
         with patch.object(setup, 'dtk_asset', return_value='dtk-linux-x86_64'), \
              patch.object(setup.shutil, 'which', return_value='/tool'):
             self.assertTrue(any('left unchanged' in m for m in self.app.prerequisites()))
+
+    @unittest.skipUnless(os.name == 'posix', 'Build process groups are a macOS/Linux path')
+    def test_stop_terminates_and_reaps_active_child(self):
+        errors = []
+        def run():
+            try:
+                self.app.command(sys.executable, '-u', '-c', 'import time; print("ready",flush=True); time.sleep(30)')
+            except RuntimeError as error:
+                errors.append(str(error))
+        thread = threading.Thread(target=run)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while self.app.process is None and time.monotonic() < deadline:
+            time.sleep(.01)
+        process = self.app.process
+        try:
+            self.app.stop()
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNotNone(process)
+            self.assertIsNotNone(process.poll())
+            self.assertTrue(any('Setup stopped' in error for error in errors))
+        finally:
+            if process and process.poll() is None:
+                process.kill()
+            thread.join(5)
 
     def test_loopback_token_and_origin_checks(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), setup.handler(self.app, 'test-token'))

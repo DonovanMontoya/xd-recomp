@@ -17,7 +17,6 @@
   .dot{width:10px;height:10px;border-radius:50%;background:#8883b5;flex-shrink:0}.busy .dot{background:#5550a9;animation:pulse 1s infinite}.ready .dot{background:#26805a}
   @keyframes pulse{50%{opacity:.25}}#error{color:#8b2c38;background:#fff0f2;padding:15px;border-radius:8px;white-space:pre-wrap}
   #missing{padding-left:22px;line-height:1.8;color:#8b2c38}pre{background:#242438;color:#e4e3f4;border-radius:10px;padding:18px;max-height:320px;overflow:auto;font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-  label.consent{display:flex;gap:10px;align-items:flex-start;line-height:1.5;font-size:14px}input[type=checkbox]{margin-top:4px}
   progress{width:100%;height:12px;accent-color:#5550a9}.hidden{display:none!important}footer{font-size:13px;color:#66687b;padding:10px 4px}
 </style>
 <main>
@@ -41,7 +40,7 @@
   <section>
     <h2>3. Prepare the game</h2>
     <p>The first build can take a while and needs several gigabytes of free space. Keep the setup terminal open. If a step fails, the log stays here and completed build work can be reused.</p>
-    <label class="consent"><input id="consent" type="checkbox"><span>Download the project’s build dependencies and verified extraction tool, and build the game locally from my disc. Keep my saves and existing profiles.</span></label>
+    <p class="small">Prepare game downloads the build dependencies and verified extraction tool, then builds locally from your disc. Existing saves and profiles are kept.</p>
     <div class="actions"><button id="start" disabled>Prepare game</button><button id="stop" class="secondary" disabled>Stop build</button><button id="launch" class="secondary" disabled>Open settings</button></div>
     <div id="status" class="status" role="status"><span class="dot"></span><span id="phase">Welcome</span></div>
     <p id="error" class="hidden" role="alert"></p>
@@ -59,7 +58,7 @@
     el('missing').replaceChildren(...state.missing.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
     el('existing').classList.toggle('hidden',!state.extracted);el('discPicker').classList.toggle('hidden',state.extracted);
     if(!copying)el('selected').textContent=state.disc?'Selected: '+state.disc:'';
-    el('disc').disabled=busy;el('start').disabled=busy||state.missing.length>0||(!state.extracted&&!state.disc)||!el('consent').checked;
+    el('disc').disabled=busy;el('start').disabled=busy||state.missing.length>0||(!state.extracted&&!state.disc);
     el('start').textContent=state.prepared?'Check / rebuild setup':state.error?'Retry setup':'Prepare game';
     el('stop').disabled=!state.busy||copying;el('launch').disabled=busy||!state.prepared;
     el('phase').textContent=copying?'Copying your disc…':state.phase;el('status').className='status '+(busy?'busy':state.prepared?'ready':'');
@@ -75,7 +74,7 @@
     xhr.onload=()=>{finish();if(xhr.status!==200){try{error(JSON.parse(xhr.responseText).error)}catch(e){error('Disc copy failed. Choose the file again.')}}};
     xhr.onerror=()=>{finish();error('Disc copy was interrupted. Reopen setup if needed, then choose the file again.')};xhr.send(file);
   }
-  el('disc').onchange=()=>upload(el('disc').files[0]);el('consent').onchange=render;
+  el('disc').onchange=()=>upload(el('disc').files[0]);
   const drop=el('drop');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');upload(e.dataTransfer.files[0])};
   for(const action of ['start','stop','launch'])el(action).onclick=async()=>{posting=true;error('');render();try{await request(action);if(action==='start')el('details').open=true;if(action==='launch')el('phase').textContent='Opening settings…'}catch(e){error(e.message)}finally{posting=false;await refresh()}};
   refresh();setInterval(refresh,1500);

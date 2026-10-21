@@ -65,7 +65,7 @@ internet connection.
    copies it to an ignored directory inside the checkout, with copy progress.
    Existing imports are not overwritten. If a verified extraction already
    exists, you can skip this step.
-3. Check the download/build choice and select **Prepare game**. The page shows
+3. Select **Prepare game**. The page shows
    extraction/verification, build-tool setup, compiler checking, dependency
    fetching, game/runtime building, and finishing. Expand **Build details** for
    command output.

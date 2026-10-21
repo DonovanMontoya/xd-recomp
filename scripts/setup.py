@@ -361,6 +361,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        parser.error('Install Python 3.11 or newer, then reopen setup.')
     # A process lock prevents two assistants from changing the same build tree.
     if sys.platform not in ('darwin', 'linux'):
         parser.error('Native Windows game setup is not supported. Use a supported Mac or Linux machine.')
