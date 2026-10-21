@@ -4,6 +4,10 @@ An experimental alpha for Pokémon XD: Gale of Darkness, retail USA `GXXE01`
 only. This is a separate port project from the matching XD decompilation.
 Settings version: **0.6.0**, defined in [frontend/version.hpp](frontend/version.hpp).
 
+For the implementation details, start with the [technical documentation](docs/README.md).
+It covers translation, CPU dispatch/fallback, hooks, rendering, timing, saves,
+and the Companion protocol, with links to the source.
+
 [DolRecomp](https://github.com/ExpansionPak/DolRecomp) translates the original
 PowerPC executable into C. [ModernGekko](https://github.com/ExpansionPak/ModernGekko)
 hosts the compiled module with Dolphin-derived graphics, audio, input and hardware
