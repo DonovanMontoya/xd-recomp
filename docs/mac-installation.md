@@ -1,5 +1,9 @@
 # Mac existing-build updater and disc-free checks
 
+For a new installation, open root `Setup Mac.command` and follow the
+[first-time setup guide](getting-started.md). This page covers the smaller
+existing-build update/rollback component used at the end of that flow.
+
 `frontend/version.hpp` is the authoritative settings version. Change it once;
 `settings.hpp`, `scripts/version.py`, the private app's Info.plist, and installer
 build/package checks consume it. `python3 scripts/version.py` prints the version
@@ -21,11 +25,10 @@ module or downloads one. `Update Mac Settings.command` is a compatibility alias.
 `Fix Mac Text.command` invokes the same installer in configuration-repair mode;
 it backs up the dedicated GXXE01.ini before an atomic replacement.
 
-Use the manual dependency initialization, dtk extraction, verification and build
-steps in [README](../README.md) for a source clone. Root `Setup Mac.command`
-is historical private setup: its ignored `extern/dtk` bundle is not supplied by
-a clone. It is not the public fresh-machine entrypoint. The shared installer is
-the current update path; historical private ZIP deliveries are not required.
+Root `Setup Mac.command` now opens the local browser assistant. It downloads a
+pinned extraction tool, verifies the disc and builds locally before calling this
+updater. The updater alone still requires the existing extraction and module.
+Historical private ZIP deliveries and a bundled `extern/dtk` are not required.
 
 Updates retain the previous app and changed source files under ignored
 `build/installer-backup/<timestamp>`. On build, package, or version-check failure,

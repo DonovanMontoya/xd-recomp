@@ -5,6 +5,10 @@ It gives the XD build fixed input/output locations and verifies the executable
 before game-specific work. It does not replace the dependency build systems.
 DolRecomp, the module template, and ModernGekko each have their own CMake build.
 
+For guided first-time setup, use `./xd setup` and the
+[setup assistant guide](getting-started.md). The assistant invokes this existing
+pipeline; it does not introduce another translation or game-module format.
+
 ## Inputs and outputs
 
 | Path | Contents | Rebuild or preserve? |
@@ -127,5 +131,6 @@ The version comes from [`frontend/version.hpp`](../frontend/version.hpp).
 The app includes the runtime, XD mod, generated game module, runtime Sys files,
 defaults, and extracted game filesystem. That makes it a private local artifact,
 not a source-release download. See [Mac installation](mac-installation.md) for
-the supported updater and rollback path. The historical root setup script
-expects a bundled ignored extraction tool and is not a fresh-clone bootstrap.
+the supported updater and rollback path. The root setup entrypoints now open the
+browser assistant, which obtains a hash-verified pinned extraction tool and
+calls the existing local build before the Mac packaging step.

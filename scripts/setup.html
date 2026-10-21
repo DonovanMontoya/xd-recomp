@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Pokémon XD</title>
+<style>
+  :root{color-scheme:light;font-family:system-ui,-apple-system,sans-serif;color:#252741;background:#eeeef4}
+  *{box-sizing:border-box}body{margin:0;padding:40px 20px}main{max-width:860px;margin:auto}
+  header{margin-bottom:28px}h1{font-size:34px;letter-spacing:-1px;margin:5px 0 12px}h2{font-size:20px;margin:0 0 12px}
+  p{line-height:1.6;margin:10px 0;color:#56596f}.eyebrow{font-size:12px;letter-spacing:2px;color:#5452aa;font-weight:700}
+  section{background:#fff;border:1px solid #d8d9e5;border-radius:16px;padding:26px;margin:16px 0;box-shadow:0 3px 12px #33335505}
+  .drop{display:block;padding:28px;border:2px dashed #aaa9ce;border-radius:12px;text-align:center;background:#f7f7fc;cursor:pointer}
+  .drop.drag{background:#e7e6fc;border-color:#5650bc}.drop strong{display:block;font-size:18px;margin-bottom:8px}
+  input[type=file]{display:block;margin:16px auto 0;max-width:100%}button{background:#5550a9;border:0;color:white;padding:12px 20px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer}
+  button.secondary{background:#edecf6;color:#393465}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+  .small{font-size:13px}.status{display:flex;align-items:center;gap:10px;font-weight:650;margin:8px 0}
+  .dot{width:10px;height:10px;border-radius:50%;background:#8883b5;flex-shrink:0}.busy .dot{background:#5550a9;animation:pulse 1s infinite}.ready .dot{background:#26805a}
+  @keyframes pulse{50%{opacity:.25}}#error{color:#8b2c38;background:#fff0f2;padding:15px;border-radius:8px;white-space:pre-wrap}
+  #missing{padding-left:22px;line-height:1.8;color:#8b2c38}pre{background:#242438;color:#e4e3f4;border-radius:10px;padding:18px;max-height:320px;overflow:auto;font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+  progress{width:100%;height:12px;accent-color:#5550a9}.hidden{display:none!important}footer{font-size:13px;color:#66687b;padding:10px 4px}
+</style>
+<main>
+  <header><div class="eyebrow">POKÉMON XD · EXPERIMENTAL ALPHA</div><h1>Set up Pokémon XD</h1>
+  <p>Choose your USA disc image, let this computer prepare the game, then open settings and play. Your disc stays here. Nothing is uploaded to a website.</p></header>
+  <section>
+    <h2>1. Check this computer</h2>
+    <p id="requirements">Checking…</p><ul id="missing"></ul>
+    <p class="small">You need a Git clone, Python 3.11 or newer, Git, a C/C++23 compiler, and pkg-config. Setup installs CMake and Ninja in this project and fetches its pinned dependencies. It won’t install system packages or ask for administrator access.</p>
+  </section>
+  <section id="discSection">
+    <h2>2. Choose your game</h2>
+    <p id="existing" class="hidden">A verified USA extraction is already here. You can continue without importing the disc again.</p>
+    <div id="discPicker"><label class="drop" id="drop"><strong>Choose a disc image or drop it here</strong>
+      ISO, RVZ, or GCM · Retail USA GXXE01 only
+      <input id="disc" type="file" accept=".iso,.rvz,.gcm" aria-label="Choose your USA disc image"></label>
+      <p class="small">The browser copies the selected file into this checkout’s private iso folder. It may take a minute. A valid file extension doesn’t prove the game is supported; setup verifies the original executable after extraction.</p>
+    </div>
+    <p id="selected" aria-live="polite"></p><progress id="upload" class="hidden" max="100" value="0" aria-label="Disc copy progress"></progress>
+  </section>
+  <section>
+    <h2>3. Prepare the game</h2>
+    <p>The first build can take a while and needs several gigabytes of free space. Keep the setup terminal open. If a step fails, the log stays here and completed build work can be reused.</p>
+    <p class="small">Prepare game downloads the build dependencies and verified extraction tool, then builds locally from your disc. Existing saves and profiles are kept.</p>
+    <div class="actions"><button id="start" disabled>Prepare game</button><button id="stop" class="secondary" disabled>Stop build</button><button id="launch" class="secondary" disabled>Open settings</button></div>
+    <div id="status" class="status" role="status"><span class="dot"></span><span id="phase">Welcome</span></div>
+    <p id="error" class="hidden" role="alert"></p>
+    <details id="details"><summary>Build details</summary><pre id="log" aria-label="Setup output">Waiting to start.</pre></details>
+    <p class="small">Settings lets you configure controls, graphics, texture packs, and optional enhancements. Save &amp; play launches the game. A successful build is not a full gameplay test.</p>
+  </section>
+  <footer>This assistant is served from your computer’s loopback address. Logs stay in build/setup/setup.log. No game downloads are provided.</footer>
+</main>
+<script>
+  const el=id=>document.getElementById(id);let state=null,copying=false,posting=false;
+  function error(message){el('error').textContent=message;el('error').classList.toggle('hidden',!message)}
+  async function request(route){const response=await fetch(route,{method:'POST'});const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data}
+  function render(){if(!state)return;const busy=state.busy||copying||posting;
+    el('requirements').textContent=state.missing.length?'A few things need attention before setup can start.':'The basic tools are available. Setup will also compile a small check before building the game.';
+    el('missing').replaceChildren(...state.missing.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
+    el('existing').classList.toggle('hidden',!state.extracted);el('discPicker').classList.toggle('hidden',state.extracted);
+    if(!copying)el('selected').textContent=state.disc?'Selected: '+state.disc:'';
+    el('disc').disabled=busy;el('start').disabled=busy||state.missing.length>0||(!state.extracted&&!state.disc);
+    el('start').textContent=state.prepared?'Check / rebuild setup':state.error?'Retry setup':'Prepare game';
+    el('stop').disabled=!state.busy||copying;el('launch').disabled=busy||!state.prepared;
+    el('phase').textContent=copying?'Copying your disc…':state.phase;el('status').className='status '+(busy?'busy':state.prepared?'ready':'');
+    const log=el('log');const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<60;log.textContent=state.lines.join('\n')||'Waiting to start.';if(bottom)log.scrollTop=log.scrollHeight;
+    if(state.error){error(state.error);el('details').open=true}
+  }
+  async function refresh(){try{const response=await fetch('state');if(!response.ok)throw Error('Connection failed');state=await response.json();render()}catch(e){error('The setup assistant is not reachable. Keep its terminal open, or reopen Setup to reconnect.')}}
+  async function upload(file){if(!file||copying||posting||state?.busy)return;if(!/\.(iso|rvz|gcm)$/i.test(file.name)){error('Choose an ISO, RVZ, or GCM file. Extract ZIP archives first.');return}
+    copying=true;error('');el('upload').value=0;el('upload').classList.remove('hidden');render();
+    const xhr=new XMLHttpRequest();xhr.open('POST','disc');xhr.setRequestHeader('X-Disc-Name',encodeURIComponent(file.name));
+    xhr.upload.onprogress=event=>{if(event.lengthComputable){el('upload').value=100*event.loaded/event.total;el('selected').textContent='Copying '+file.name+' · '+Math.round(100*event.loaded/event.total)+'%'}};
+    const finish=()=>{copying=false;el('upload').classList.add('hidden');refresh()};
+    xhr.onload=()=>{finish();if(xhr.status!==200){try{error(JSON.parse(xhr.responseText).error)}catch(e){error('Disc copy failed. Choose the file again.')}}};
+    xhr.onerror=()=>{finish();error('Disc copy was interrupted. Reopen setup if needed, then choose the file again.')};xhr.send(file);
+  }
+  el('disc').onchange=()=>upload(el('disc').files[0]);
+  const drop=el('drop');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');upload(e.dataTransfer.files[0])};
+  for(const action of ['start','stop','launch'])el(action).onclick=async()=>{posting=true;error('');render();try{await request(action);if(action==='start')el('details').open=true;if(action==='launch')el('phase').textContent='Opening settings…'}catch(e){error(e.message)}finally{posting=false;await refresh()}};
+  refresh();setInterval(refresh,1500);
+</script>
+</html>

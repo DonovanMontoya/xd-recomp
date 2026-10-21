@@ -16,8 +16,11 @@ def run(*args):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     run(sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'packaging_test.py', '-v')
+    run(sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'setup_test.py', '-v')
     for path in (ROOT / 'scripts').glob('*.command'):
         run('bash', '-n', path)
+    for path in (ROOT / 'Setup Mac.command', ROOT / 'Setup Linux.sh'):
+        run('sh', '-n', path)
     for name in ('camera', 'enhancements', 'gameplay', 'camera_ranges'):
         executable = OUT / name
         run(os.environ.get('CC', 'gcc'), '-std=c11',

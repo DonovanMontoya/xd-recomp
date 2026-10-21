@@ -243,7 +243,7 @@ def main():
     extract = sub.add_parser("extract", help="Extract and verify a local retail USA disc")
     extract.add_argument("--disc", type=Path, required=True)
     extract.add_argument("--dtk", default=os.environ.get("DTK", "dtk"))
-    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app"):
+    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app", "setup"):
         sub.add_parser(command)
     for command in ("run", "smoke", "settings"):
         launch = sub.add_parser(command)
@@ -257,7 +257,9 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    if args.command == "extract":
+    if args.command == "setup":
+        run(sys.executable, ROOT / "scripts/setup.py")
+    elif args.command == "extract":
         if GAME.exists():
             verify_game()
             print("Verified existing GXXE01 extraction; no files overwritten.")
