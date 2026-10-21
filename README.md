@@ -144,6 +144,9 @@ rate; whole-game fast-forward is separate. No 120 FPS mode is implemented.
 See [feature inventory and acceptance plan](docs/player-features.md) before
 assuming any setting has full gameplay coverage.
 
+For replacement textures, see [texture-pack setup](docs/texture-packs.md): use
+the launcher's **Open texture folder** button and enable **Load replacement textures**.
+
 Development profiles and saves stay under `build/user`; the packaged Mac app uses
 `~/Library/Application Support/Pokemon XD Recomp`. Keep these separate from
 Dolphin and other installations. Restore backs up the current save first;

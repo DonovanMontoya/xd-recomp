@@ -21,6 +21,9 @@ change. The build instructions for players are in the [project README](../README
 8. [Gameplay option implementation](gameplay-hooks.md): capture, EXP, purification,
    inventory, money, and collision hooks, including their call-site restrictions.
 
+[Texture-pack setup and compatibility](texture-packs.md) explains the existing
+Dolphin-format replacement loader, profile paths, and how to test a pack.
+
 For the reverse-engineering evidence behind the hooks, read
 [decomp integration](decomp-integration.md). For platform installation details,
 see [Mac installation](mac-installation.md). The [feature checklist](player-features.md)

@@ -23,11 +23,14 @@ int main() {
   assert(text.find("$Allow Memory Card saving with Savestates")!=std::string::npos);
   xd::Ini gfx(root/"Config/GFX.ini");assert(gfx.get("Settings","AspectRatio","")=="1" && gfx.get("Settings","wideScreenHack","")=="False");assert(gfx.get("Enhancements","MaxAnisotropy","")=="4");
   xd::Ini main(root/"Config/Dolphin.ini");assert(main.get("Core","EmulationSpeed","")=="2.0");
-  t.framerate=0;t.widescreen=false;t.save(root);
+  t.framerate=0;t.widescreen=false;t.textures=false;t.save(root);
   assert(xd::Settings::load(root).framerate==0);
   assert(!xd::Settings::load(root).widescreen);
+  assert(!xd::Settings::load(root).textures);
   xd::Ini restored(root/"Config/GFX.ini");
   assert(restored.get("Settings","AspectRatio","")=="2" && restored.get("Settings","wideScreenHack","")=="False");
+  assert(restored.get("Settings","HiresTextures","")=="False");
+  assert(xd::Ini(root/"GameSettings/GXXE01.ini").get("Video_Settings","SafeTextureCacheColorSamples","")=="0");
   std::filesystem::remove_all(root);
   std::cout<<"Settings roundtrip, upstream parser, and existing profiles verified.\n";
 }
