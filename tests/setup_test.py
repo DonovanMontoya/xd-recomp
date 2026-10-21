@@ -1,0 +1,187 @@
+"""First-run contracts with synthetic inputs; no game build or network downloads."""
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+import importlib.util
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+spec = importlib.util.spec_from_file_location('xd_setup', ROOT / 'scripts/setup.py')
+setup = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(setup)
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / '.git').mkdir()
+        self.app = setup.Setup(self.root)
+
+    def test_assets_and_platform_rejection(self):
+        self.assertEqual(setup.dtk_asset('darwin', 'arm64'), 'dtk-macos-arm64')
+        self.assertEqual(setup.dtk_asset('linux', 'AMD64'), 'dtk-linux-x86_64')
+        for system, arch in [('win32', 'AMD64'), ('linux', 'i686')]:
+            with self.assertRaises(RuntimeError):
+                setup.dtk_asset(system, arch)
+
+    def test_upload_private_name_collision_and_resume(self):
+        first = self.app.receive_disc(io.BytesIO(b'one'), 3, '../../private.rvz')
+        second = self.app.receive_disc(io.BytesIO(b'two'), 3, '../../private.rvz')
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_relative_to(self.root / 'iso/setup-import'))
+        self.assertEqual(first.read_bytes(), b'one')
+        self.assertEqual(setup.Setup(self.root).disc, second)
+        record = self.root / 'build/setup/disc.json'
+        record.write_text(json.dumps({'path': '../outside.rvz'}))
+        self.assertIsNone(setup.Setup(self.root).disc)
+
+    def test_interrupted_and_invalid_uploads(self):
+        for size, name in [(0, 'disc.rvz'), (setup.MAX_DISC + 1, 'disc.iso'), (1, 'disc.zip')]:
+            with self.assertRaises(ValueError):
+                self.app.receive_disc(io.BytesIO(b'x'), size, name)
+        with self.assertRaises(ValueError):
+            self.app.receive_disc(io.BytesIO(b'short'), 20, 'disc.iso')
+        self.assertFalse(self.app.busy)
+        self.assertFalse(list(self.root.rglob('*.upload')))
+        self.assertIsNone(self.app.disc)
+
+    def test_busy_upload_cannot_overwrite_selection(self):
+        self.app.busy = True
+        with self.assertRaises(ValueError):
+            self.app.receive_disc(io.BytesIO(b'x'), 1, 'disc.iso')
+
+    def test_download_hash_mismatch_never_installs(self):
+        with patch.object(setup, 'dtk_asset', return_value='dtk-linux-x86_64'), \
+             patch.object(setup, 'urlopen', return_value=io.BytesIO(b'not the toolkit')):
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
+                self.app.extraction_tool()
+        self.assertFalse(list(self.root.rglob('*.download')))
+        self.assertFalse((self.root / '.cache/setup-tools/v1.8.4/dtk-linux-x86_64').exists())
+
+    def test_cached_tool_checked_before_reuse(self):
+        target = self.root / '.cache/setup-tools/v1.8.4/dtk-linux-x86_64'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'bad cache')
+        with patch.object(setup, 'dtk_asset', return_value=target.name):
+            with self.assertRaisesRegex(RuntimeError, 'failed verification'):
+                self.app.extraction_tool()
+
+    def test_valid_download_verified_then_reused(self):
+        name = 'dtk-linux-x86_64'
+        data = b'synthetic tool'
+        expected = setup.hashlib.sha256(data).hexdigest()
+        with patch.object(setup, 'dtk_asset', return_value=name), \
+             patch.dict(setup.DTK_HASHES, {name: expected}), \
+             patch.object(setup, 'urlopen', return_value=io.BytesIO(data)) as download:
+            target = self.app.extraction_tool()
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(self.app.extraction_tool(), target)
+            self.assertEqual(download.call_count, 1)
+
+    def pipeline(self, fresh=False, fail=None, mac=False):
+        sentinel = self.root / 'build/user/GC/USA/Card A/test.gci'
+        sentinel.parent.mkdir(parents=True, exist_ok=True)
+        sentinel.write_bytes(b'preserve this save')
+        self.app.disc = self.root / 'iso/disc.rvz'
+        verified = not fresh
+        calls = []
+        def verify(path):
+            if not verified:
+                raise RuntimeError('unsupported input')
+        def command(*args):
+            nonlocal verified
+            parts = tuple(map(str, args))
+            calls.append(parts)
+            if 'extract' in parts:
+                partial = self.root / 'extracted/GXXE01.partial'
+                partial.mkdir(parents=True)
+                (partial / 'test').write_bytes(b'partial extraction')
+                if fail == 'extract':
+                    raise RuntimeError('unsupported input')
+                partial.rename(self.root / 'extracted/GXXE01')
+                verified = True
+            if fail and fail in parts:
+                raise RuntimeError('synthetic failure')
+        self.app.busy = True
+        with patch.object(setup, 'verify_game', side_effect=verify), \
+             patch.object(self.app, 'command', side_effect=command), \
+             patch.object(self.app, 'extraction_tool', return_value=Path('/fake/dtk')), \
+             patch.object(setup.sys, 'platform', 'darwin' if mac else 'linux'):
+            self.app.work()
+        self.assertFalse(self.app.busy)
+        self.assertEqual(sentinel.read_bytes(), b'preserve this save')
+        return calls
+
+    def test_fresh_flow_and_reuse(self):
+        calls = self.pipeline(fresh=True)
+        self.assertTrue(any('extract' in call for call in calls))
+        self.assertEqual(self.app.phase, 'Ready to open settings')
+        calls = self.pipeline()
+        self.assertFalse(any('extract' in call for call in calls))
+
+    def test_wrong_disc_preserves_partial_and_save(self):
+        self.pipeline(fresh=True, fail='extract')
+        self.assertIn('unsupported input', self.app.error)
+        self.assertFalse((self.root / 'extracted/GXXE01.partial').exists())
+        self.assertEqual(len(list((self.root / 'build/setup').glob('incomplete-extraction-*'))), 1)
+
+    def test_build_failure_and_mac_packaging_order(self):
+        calls = self.pipeline(fail='build', mac=True)
+        self.assertFalse(any('probe' in call for call in calls))
+        self.assertIn('synthetic failure', self.app.error)
+        calls = self.pipeline(mac=True)
+        probe = next(i for i, call in enumerate(calls) if 'probe' in call)
+        package = next(i for i, call in enumerate(calls) if any(p.endswith('install_mac.py') for p in call))
+        self.assertLess(probe, package)
+
+    def test_cancelled_worker_never_starts_command(self):
+        self.app.cancel.set()
+        with patch.object(self.app, 'command') as command:
+            self.app.work()
+        command.assert_not_called()
+        self.assertIn('Setup stopped', self.app.error)
+
+    def test_bad_existing_extraction_blocks_start(self):
+        (self.root / 'extracted/GXXE01').mkdir(parents=True)
+        with patch.object(setup, 'dtk_asset', return_value='dtk-linux-x86_64'), \
+             patch.object(setup.shutil, 'which', return_value='/tool'):
+            self.assertTrue(any('left unchanged' in m for m in self.app.prerequisites()))
+
+    def test_loopback_token_and_origin_checks(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), setup.handler(self.app, 'test-token'))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def request(path, method='GET', body=None, headers=None):
+                conn = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                conn.request(method, path, body, headers or {})
+                response = conn.getresponse()
+                result = response.status, response.read()
+                conn.close()
+                return result
+            self.assertEqual(request('/wrong/state')[0], 404)
+            self.assertEqual(request('/test-token/state', headers={'Host': 'evil.example'})[0], 404)
+            self.assertEqual(request('/test-token/state', headers={'Origin': 'https://evil.example'})[0], 404)
+            self.assertEqual(request('/test-token/')[0], 200)
+            self.assertEqual(request('/test-token/state')[0], 200)
+            code, body = request('/test-token/disc', 'POST', b'synthetic', {'X-Disc-Name': '..%2Ffixture.rvz'})
+            self.assertEqual(code, 200)
+            self.assertEqual(self.app.disc.read_bytes(), b'synthetic')
+            self.assertEqual(request('/test-token/start', 'GET')[0], 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+if __name__ == '__main__':
+    unittest.main()

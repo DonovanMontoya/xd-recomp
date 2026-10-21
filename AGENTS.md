@@ -70,8 +70,10 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   success is not a hosted run result. No game boot is performed by this suite.
 - `scripts/Install Mac.command` updates an existing extraction/module build;
   it rebuilds runtime/settings and packages the private app. Root
-  `Setup Mac.command` requires an ignored bundled dtk absent from a plain clone.
-  Follow manual extraction/build steps in README and `docs/mac-installation.md`.
+  `Setup Mac.command`, `Setup Linux.sh`, and `./xd setup` open the local browser
+  assistant in `scripts/setup.py`. It imports/validates a disc, downloads pinned
+  hashed dtk/build tools, checks the compiler, fetches pinned dependencies, and
+  builds locally. See `docs/getting-started.md`; no bundled dtk is required.
   Current Mac build, launcher/input, text, Metal and gameplay remain unverified.
 - Historical local gameplay reached the lab after the opening VR battle and
   exercised ordinary saving. Save reload, full playthrough and later-game cheat

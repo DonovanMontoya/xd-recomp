@@ -1,1 +1,4 @@
 scripts/*.command text eol=lf
+*.command text eol=lf
+*.sh text eol=lf
+xd text eol=lf

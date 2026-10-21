@@ -1,5 +1,8 @@
 # Technical documentation
 
+Looking to play rather than work on the code? Start with
+[first-time setup](getting-started.md).
+
 This guide explains the implementation in this repository and its pinned
 dependencies. Start with the architecture, then follow the area you want to
 change. The build instructions for players are in the [project README](../README.md).
