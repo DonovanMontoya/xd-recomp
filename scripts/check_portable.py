@@ -27,14 +27,15 @@ def main():
             '-I', ROOT / 'lib/ModernGekko/include',
             ROOT / f'tests/{name}_test.c', '-lm', '-o', executable)
         run(executable)
-    for name in ('settings', 'saves', 'widescreen'):
+    for name in ('settings', 'saves', 'widescreen', 'game_setup'):
         sources = [ROOT / f'tests/{name}_test.cpp']
         if name == 'settings':
             sources.append(ROOT / 'lib/ModernGekko/tools/frontend_config.cpp')
+        libraries = ['-pthread', *(['-ldl'] if sys.platform.startswith('linux') else [])] if name == 'game_setup' else []
         executable = OUT / name
         run(os.environ.get('CXX', 'g++'), '-std=c++20', '-Wall', '-Wextra',
             '-I', ROOT / 'frontend', '-I', ROOT / 'lib/ModernGekko/tools',
-            *sources, '-o', executable)
+            *sources, *libraries, '-o', executable)
         run(executable)
 
 

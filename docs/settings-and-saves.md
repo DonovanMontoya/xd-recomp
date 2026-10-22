@@ -25,6 +25,14 @@ several existing configuration formats:
 | `Config/GCPadNew.ini` | Controller expressions and dead zones |
 | `GameSettings/GXXE01.ini` | XD-specific texture hashing and patch configuration |
 
+Dolphin applies its keyboard defaults only when `GCPadNew.ini` has no sections.
+A `[GCPad1]` section without a `Device`, such as one holding only dead zones,
+leaves player 1 unmapped. With **Set up controls automatically** (the default
+unless the profile already names a device), every launch rewrites the file so the
+keyboard and the first connected SDL gamepad both drive player 1; the gamepad is
+the default device and keyboard bindings use device-qualified expressions.
+Remapping or **Use gamepad profile** switches `[Launcher] Controls` to `Custom`.
+
 The selected Metal backend travels through the runtime command line. The pinned
 frontend INI parser accepts Vulkan/OpenGL values, so writing `Metal` into that
 field would make the file unreadable by that parser. Launcher state retains the

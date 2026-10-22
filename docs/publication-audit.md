@@ -47,5 +47,16 @@ ASN.1 expression. The affected blobs match the independently reviewed dependency
 files; these are not owner credentials. This snapshot check does not establish
 a complete audit of upstream history or every vendored binary's provenance.
 
+## Launcher release bundle
+
+The Galeforce launcher (`./xd release`, [details](galeforce-app.md)) is a binary
+distribution, which the source-only policy above did not cover. Its packager
+refuses disc images, DOLs, translated tables, game modules, saves and
+`GXXE01`/`generated`/`chunks` directories. The bundle holds built project and
+dependency binaries, Dolphin's `Sys` data, pinned LLVM/dtk binaries and license
+texts; it does not include DolRecomp repository assets. That automated check is
+not a full content review. Review the staged bundle before publishing the first
+release; the release workflow only creates drafts.
+
 Before publishing, run the disc-free checks and review any changes after the
 audit. GitHub-hosted CI has not been established by local test success alone.

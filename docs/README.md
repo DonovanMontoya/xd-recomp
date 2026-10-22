@@ -1,7 +1,8 @@
 # Technical documentation
 
 Looking to play rather than work on the code? Start with
-[first-time setup](getting-started.md).
+[first-time setup](getting-started.md). The downloadable launcher and its
+release process are described in [the Galeforce app](galeforce-app.md).
 
 This guide explains the implementation in this repository and its pinned
 dependencies. Start with the architecture, then follow the area you want to

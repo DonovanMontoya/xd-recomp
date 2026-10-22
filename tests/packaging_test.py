@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import install_mac
 import package_mac
+import package_release
 from version import settings_version
 
 
@@ -151,6 +152,50 @@ class PackagingTests(unittest.TestCase):
             for existing in (True, False):
                 with self.subTest(phase=phase, existing=existing):
                     self.transaction(phase, existing)
+
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_audit_rejects_game_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            (stage / 'Galeforce.app/Contents/Resources/Sys').mkdir(parents=True)
+            (stage / 'Galeforce.app/Contents/Resources/Sys/sentinel').write_text('runtime data')
+            package_release.audit(stage)
+            for name in ('main.dol', 'disc.rvz', 'gGXXE01_recomp.dylib', 'module_tables.inc'):
+                path = stage / 'Galeforce.app/Contents/Resources' / name
+                path.write_text('private')
+                with self.assertRaisesRegex(SystemExit, 'game data'):
+                    package_release.audit(stage)
+                path.unlink()
+            (stage / 'GXXE01').mkdir()
+            with self.assertRaisesRegex(SystemExit, 'game data'):
+                package_release.audit(stage)
+
+    def test_launch_script_uses_dedicated_profile_and_bundled_tools(self):
+        script = package_release.LAUNCH_SCRIPT
+        self.assertIn('$HOME/Library/Application Support/Pokemon XD Recomp', script)
+        self.assertIn('--resources "$galeforce_resources"', script)
+        self.assertNotIn('--game', script)
+        self.assertNotIn('--module', script)
+
+    def test_build_id_tracks_bundled_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            for relative in ('tools/dolrecomp', 'recomp/module_export.c', 'toolchain/bin/clang'):
+                (resources / relative).parent.mkdir(parents=True, exist_ok=True)
+                (resources / relative).write_text(relative)
+            first = package_release.build_id(resources)
+            self.assertEqual(first, package_release.build_id(resources))
+            (resources / 'recomp/module_export.c').write_text('changed')
+            self.assertNotEqual(first, package_release.build_id(resources))
+
+    def test_pinned_downloads_are_hashed(self):
+        for name, expected in package_release.LLVM_ASSETS.values():
+            self.assertRegex(expected, '^[0-9a-f]{64}$')
+        for url, expected in package_release.LICENSES.values():
+            self.assertTrue(url.startswith('https://'))
+            self.assertRegex(expected, '^[0-9a-f]{64}$')
 
 
 if __name__ == '__main__':

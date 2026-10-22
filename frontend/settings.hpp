@@ -15,6 +15,16 @@ inline std::string trim(std::string s) {
   auto a=s.find_first_not_of(" \t\r"), b=s.find_last_not_of(" \t\r");
   return a==std::string::npos ? "" : s.substr(a,b-a+1);
 }
+// Readers never see a partly written file.
+inline void write_atomic(const fs::path& path,const std::string& text) {
+  fs::create_directories(path.parent_path());
+  auto temporary=path; temporary += ".tmp-"+std::to_string(getpid());
+  std::ofstream f(temporary,std::ios::binary|std::ios::trunc);
+  if(!f) throw std::runtime_error("Cannot write " + temporary.string());
+  f<<text;f.close();
+  if(!f) {fs::remove(temporary);throw std::runtime_error("Could not finish writing " + path.string());}
+  fs::rename(temporary,path);
+}
 // Retain unknown keys, comments, and bare patch-name lines in Dolphin profiles.
 class Ini {
   fs::path path;
@@ -61,16 +71,40 @@ public:
     lines=std::move(out);
   }
   void save() const {
-    fs::create_directories(path.parent_path());
-    auto temporary=path; temporary += ".tmp-"+std::to_string(getpid());
-    std::ofstream f(temporary,std::ios::trunc);
-    if(!f) throw std::runtime_error("Cannot write " + temporary.string());
-    for(const auto& line:lines) f<<line<<'\n';
-    f.close();
-    if(!f) {fs::remove(temporary);throw std::runtime_error("Could not finish writing " + path.string());}
-    fs::rename(temporary,path);
+    std::string text;for(const auto& line:lines)text+=line+'\n';
+    write_atomic(path,text);
   }
 };
+// Dolphin applies its keyboard defaults only when GCPadNew.ini has no sections.
+// A [GCPad1] without a Device (for example one holding only dead zones) leaves
+// controller 1 unmapped. Automatic controls write a complete profile that takes
+// the keyboard and, when one is connected, a gamepad at the same time.
+inline std::string automatic_controls(const std::string& gamepad,int dead_zone) {
+#ifdef __APPLE__
+  const std::string keyboard="Quartz/0/Keyboard & Mouse";const char* arrow=" Arrow";
+#else
+  const std::string keyboard="XInput2/0/Virtual core pointer";const char* arrow="";
+#endif
+  bool pad=!gamepad.empty() && gamepad.find_first_of("`\r\n")==std::string::npos;
+  struct Binding {std::string key,keys,buttons;};
+  std::vector<Binding> bindings={
+    {"Buttons/A","X","Button A"},{"Buttons/B","Z","Button B"},{"Buttons/X","C","Button X"},
+    {"Buttons/Y","S","Button Y"},{"Buttons/Z","D","Shoulder R"},{"Buttons/Start","Return","Start"},
+    {"Main Stick/Up",std::string("Up")+arrow,"Left Y+"},{"Main Stick/Down",std::string("Down")+arrow,"Left Y-"},
+    {"Main Stick/Left",std::string("Left")+arrow,"Left X-"},{"Main Stick/Right",std::string("Right")+arrow,"Left X+"},
+    {"C-Stick/Up","I","Right Y+"},{"C-Stick/Down","K","Right Y-"},{"C-Stick/Left","J","Right X-"},{"C-Stick/Right","L","Right X+"},
+    {"Triggers/L","Q","Trigger L"},{"Triggers/R","W","Trigger R"},{"Triggers/L-Analog","Q","Trigger L"},{"Triggers/R-Analog","W","Trigger R"},
+    {"D-Pad/Up","T","Pad N"},{"D-Pad/Down","G","Pad S"},{"D-Pad/Left","F","Pad W"},{"D-Pad/Right","H","Pad E"}};
+  std::string out="[GCPad1]\nDevice = "+(pad?gamepad:keyboard)+"\n";
+  for(const auto& b:bindings)
+    out+=b.key+" = "+(pad?"`"+b.buttons+"` | `"+keyboard+":"+b.keys+"`":"`"+b.keys+"`")+"\n";
+  if(pad)out+="Main Stick/Calibration = 100.00\nC-Stick/Calibration = 100.00\nRumble/Motor = `Motor L` | `Motor R`\n";
+  out+="Main Stick/Dead Zone = "+std::to_string(dead_zone)+"\nC-Stick/Dead Zone = "+std::to_string(dead_zone)+"\n";
+  return out+"[GCPad2]\n[GCPad3]\n[GCPad4]\n";
+}
+inline void write_automatic_controls(const fs::path& user,const std::string& gamepad,int dead_zone) {
+  write_atomic(user/"Config/GCPadNew.ini",automatic_controls(gamepad,dead_zone));
+}
 struct Settings {
 #ifdef __APPLE__
   std::string backend="Metal";
@@ -78,7 +112,7 @@ struct Settings {
   std::string backend="Vulkan";
 #endif
   int scale=1, anisotropy=-1, volume=100, speed=0, framerate=0;
-  bool fullscreen=false, fps=true, vsync=true, textures=false, widescreen=false;
+  bool fullscreen=false, fps=true, vsync=true, textures=false, widescreen=false, auto_controls=true;
   struct Option {const char* key;int value,lo,hi;};
   std::vector<Option> options={
     {"BattleSpeed",0,0,2},{"TextSpeed",0,0,2},{"SkipLogos",0,0,1},
@@ -124,7 +158,11 @@ struct Settings {
     s.volume=main.number("DSP","Volume",100,0,100);
     auto speed=main.get("Core","EmulationSpeed","1.0");
     s.speed=speed=="1.5"?1:speed=="2.0"?2:0;
-    for(auto& o:s.options)if(std::string(o.key)=="DeadZone")o.value=Ini(user/"Config/GCPadNew.ini").number("GCPad1","Main Stick/Dead Zone",15,0,50);
+    Ini pad(user/"Config/GCPadNew.ini");
+    for(auto& o:s.options)if(std::string(o.key)=="DeadZone")o.value=pad.number("GCPad1","Main Stick/Dead Zone",15,0,50);
+    // Keep a profile someone already mapped; otherwise the launcher maps controls.
+    auto controls=own.get("Launcher","Controls","");
+    s.auto_controls=controls.empty()?pad.get("GCPad1","Device","").empty():controls=="Automatic";
     for(auto& o:s.options)o.value=own.number("Enhancements",o.key,o.value,o.lo,o.hi);
     return s;
   }
@@ -138,6 +176,7 @@ struct Settings {
       main.set("Core","GCIFolderAPath",option("SaveSlot")==0?"":card.string());
     }
     own.set("Launcher","Framerate",std::to_string(framerate));
+    own.set("Launcher","Controls",auto_controls?"Automatic":"Custom");
     own.set("Launcher","Widescreen",widescreen?"True":"False");
     own.set("Launcher","Renderer",backend); own.set("Launcher","Scale",std::to_string(scale));
     front.set("Video","resolution",std::to_string(640*scale)+"x"+std::to_string(528*scale));

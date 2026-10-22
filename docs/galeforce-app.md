@@ -1,0 +1,126 @@
+# Galeforce launcher releases
+
+Galeforce is the downloadable launcher. A player opens it, selects their own USA disc
+image, and Galeforce prepares the game on their computer. It then shows the usual
+settings, controls, cheats, saves and Companion pages, and **Save & play**
+starts the game. Players don't need Python, Git, a compiler or a source clone.
+
+A release contains no disc data, extracted files, translated code or game
+module. The game module is a translation of the retail executable, so each
+player builds it from their own disc instead.
+
+## What first launch does
+
+The launcher's setup screen runs four steps in a background thread
+([`game_setup.hpp`](../frontend/game_setup.hpp)):
+
+1. **Check your disc.** Reads the game ID from ISO/GCM, RVZ/WIA and CISO headers
+   without extracting. Other IDs are rejected with a specific message
+   (European and Japanese releases are named). GCZ headers are compressed; those
+   are checked after extraction. About 3 GB of free space is required.
+2. **Extract game files.** Runs the bundled `dtk disc extract` into
+   `Game/GXXE01.partial`, verifies `boot.bin`, the `files` directory and the
+   `main.dol` SHA-1, then moves it into place. An existing extraction is
+   replaced only after the new one passes verification.
+3. **Translate game code.** Runs the bundled DolRecomp, then writes the module
+   tables. This is a C++ port of `module-template/gen_module_tables.py`; a
+   disc-free test pins its output to the Python script's.
+4. **Build native code.** Compiles every translated chunk, the GXRuntime CPU
+   sources and `module_export.c` with the bundled clang, using all CPU cores,
+   then links with the bundled lld. Flags match the module template: `-O2`,
+   ThinLTO, `-ffp-contract=off`, `-fno-fast-math`, hidden visibility. The new
+   module is loaded once to check its descriptor and game ID.
+
+Game files live in the profile's `Game/` folder. On Mac that's
+`~/Library/Application Support/Pokemon XD Recomp/Game`, the same profile the
+previous private app used, so saves and settings carry over. `Game/ready.txt`
+records the DOL SHA-1 and the release's recompiler build ID. If an update
+changes the translator, toolchain, module sources or build flags, the build ID
+changes; the next launch then rebuilds native code from the existing extraction
+without asking for the disc again. The log is `Logs/setup.log`.
+
+**Game files** in the launcher can rebuild native code or switch to a different
+disc image. `--disc PATH` starts setup from the command line, which is also used
+for screenshots and automation.
+
+## No platform SDK needed
+
+The module needs very little from the C library: the generated code calls `fma`,
+and the support code uses `memcpy`, `memset`, `calloc`, `free`, `fprintf` and
+`ldexp`. Clang's own freestanding headers cover `stdint.h` and similar headers.
+[`frontend/toolchain/include`](../frontend/toolchain/include) provides minimal
+`string.h`, `stdlib.h`, `stdio.h` and `math.h`, so compilation uses `-nostdinc`
+and never touches the Xcode or system SDK. On Mac the dylib is linked with
+`-undefined dynamic_lookup`; the few library symbols resolve from the runtime
+process when it loads the module. lld signs it ad hoc, as Apple Silicon requires.
+
+## Building a release
+
+```sh
+./xd --jobs 8 translator
+./xd --jobs 8 runtime
+./xd release
+```
+
+[`package_release.py`](../scripts/package_release.py) produces
+`build/release/stage/Galeforce.app` and `build/release/Galeforce-<version>-macOS-arm64.dmg`.
+It downloads the pinned inputs into `.cache/release-tools` and checks each
+SHA-256 on every run:
+
+- LLVM 23.1.4 for macOS ARM64. Only `clang`, `lld` and clang's headers are kept.
+  Unpacking needs `zstd`.
+- `dtk` v1.8.4, the same pin the source setup assistant uses.
+- License texts for LLVM and decomp-toolkit.
+
+The bundle also contains the runtime, launcher and XD mod from the runtime
+build, DolRecomp, the game-independent module sources, Dolphin's `Sys` data,
+the default configs, and copies of the GPL texts and `NOTICE.md`. Before
+signing, the packager refuses to continue if it finds a disc image, DOL,
+`boot.bin`, translated tables, a game module, a save, or a `GXXE01`, `generated`
+or `chunks` directory.
+
+The app is signed ad hoc, not notarized. On first launch macOS blocks it; the
+player opens it once from **System Settings > Privacy & Security > Open Anyway**
+(or Control-click > Open on older macOS).
+
+[`release.yml`](../.github/workflows/release.yml) builds on `macos-15` for
+`v*` tags and manual runs, and uploads the image as a workflow artifact. For
+tags it also checks that the tag matches `frontend/version.hpp`, and attaches
+the image to a **draft** release using
+[`release-notes.md`](release-notes.md). Publishing the draft is a separate
+manual decision; see the [publication audit](publication-audit.md).
+
+## Size and platform limits
+
+The disk image is about 93 MiB; the installed app is about 365 MiB, almost all of
+it clang (~196 MB) and lld (~146 MB) from the official LLVM build. A custom
+AArch64-only toolchain build would shrink this considerably.
+
+Releases are Apple Silicon only, because the official LLVM release ships macOS
+ARM64 binaries. `game_setup.hpp` already has Linux compile/link branches
+(`x86_64` target, `ld.lld`, version script), but there is no Linux package or CI
+job yet, so the Linux path is untested. Windows needs a Windows runtime build
+first.
+
+## Verification so far
+
+On an Apple Silicon Mac (2026-10-21), a release-built `Galeforce.app` was run against
+a scratch profile with the retail RVZ. Extraction matched the reference
+extraction byte for byte. Translation output matched the reference translation.
+The C++ module tables matched the Python generator on real data. The full
+setup took 199 s, about 3 minutes of which was compiling and linking. The bundled
+runtime and XD mod booted the resulting module headless for 40 s:
+1,821 frames, `native=700983628`, `fallback=35150` (the deliberately interpreted
+hook ranges), `smc_failed=0`. Setup was then repeated through the packaged
+launcher UI with `--disc` and a fresh profile; it finished with a matching
+stamp. That module ran windowed on Metal from the packaged runtime and XD mod
+for 50 s, reaching the health-and-safety screen at 59.9 FPS (2,274 frames,
+`native=925269291`, `fallback=46386`, `smc_failed=0`).
+
+Still unverified: a quarantined download on a fresh Mac (Gatekeeper and nested
+tool launches), interactive file selection and drag-and-drop, gameplay past the
+startup screens from the packaged app, and a hosted run of `release.yml`.
+
+Headless runs sometimes stop at boot on an ImGui assertion reached through
+Dolphin's shader-cache progress display. That happens with the reference module
+too and is a pre-existing headless runtime issue; retry the headless run.

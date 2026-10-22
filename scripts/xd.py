@@ -120,6 +120,11 @@ def app(args):
     run(sys.executable, ROOT / "scripts/package_mac.py")
 
 
+def release(args):
+    # Distributable launcher: no game data; players prepare their own disc on first launch.
+    run(sys.executable, ROOT / "scripts/package_release.py")
+
+
 def launch_command(args, automation=None):
     verify_game()
     frontend = ROOT / "build/user/config.ini"
@@ -243,7 +248,7 @@ def main():
     extract = sub.add_parser("extract", help="Extract and verify a local retail USA disc")
     extract.add_argument("--disc", type=Path, required=True)
     extract.add_argument("--dtk", default=os.environ.get("DTK", "dtk"))
-    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app", "setup"):
+    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app", "release", "setup"):
         sub.add_parser(command)
     for command in ("run", "smoke", "settings"):
         launch = sub.add_parser(command)

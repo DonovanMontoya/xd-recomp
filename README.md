@@ -2,13 +2,22 @@
 
 An experimental PC port project for Pokémon XD: Gale of Darkness. Bring your
 own retail USA disc image, run setup once, then use the launcher to configure
-controls and play. Settings version: **0.6.0**.
+controls and play. Launcher version: **0.7.0**.
 
 This project includes substantial AI-generated code. Current testing is limited;
 read the status below before relying on it for a playthrough. No game downloads,
 assets, generated game modules, or ready-to-play game apps are provided.
 
-## Get started
+## Get started with the Galeforce app (Apple Silicon Mac)
+
+**Galeforce** is the downloadable launcher. Open it, choose your USA disc image, and
+it extracts the game and builds native code on your Mac with its bundled tools.
+That takes a few minutes the first time. No compiler, Git or source checkout is
+needed, and the download contains no game data. See
+[the Galeforce app](docs/galeforce-app.md) for how it works and how releases are built.
+No release has been published yet; `./xd release` builds the app locally.
+
+## Build from source
 
 The setup assistant works on **64-bit macOS and Linux**. Native Windows game
 setup is not available yet. You need your USA XD disc image (`.rvz`, `.iso`, or

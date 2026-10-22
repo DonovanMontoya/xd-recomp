@@ -26,6 +26,11 @@ See the license for the full terms.
 - Dear ImGui, SDL, fmt, and other transitive dependencies retain their upstream
   licenses. Their notices remain in the pinned dependency source trees; this
   project-wide notice does not relicense them.
+- Galeforce release bundles additionally contain unmodified `clang` and `lld` from the
+  official LLVM 23.1.4 release (Apache-2.0 WITH LLVM-exception) and
+  [decomp-toolkit](https://github.com/encounter/decomp-toolkit) `dtk` v1.8.4
+  (MIT or Apache-2.0). `scripts/package_release.py` copies their license texts,
+  this notice, and the GPL texts into the app's `Resources/Licenses`.
 - The launcher uses the pinned Dear ImGui Karla font. `frontend/target.cmake`
   copies the font and its existing notices into the runtime Sys resources.
   The font retains its SIL Open Font License terms.

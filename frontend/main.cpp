@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include "saves.hpp"
+#include "game_setup.hpp"
 #include "frontend_config.hpp"
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -11,11 +12,12 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <mutex>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char** environ;
 namespace fs=std::filesystem;
-struct Paths {fs::path runner,game,module,user,screenshot,control,recovery;int screenshot_scale=1, screenshot_page=0, width=1000, height=760;bool pointer_test=false;};
+struct Paths {fs::path runner,game,module,user,resources,disc,screenshot,control,recovery;int screenshot_scale=1, screenshot_page=0, width=1000, height=760;bool pointer_test=false;};
 static void open_folder(const fs::path& p) {
   fs::create_directories(p);
   std::string url="file://"+p.string(); SDL_OpenURL(url.c_str());
@@ -95,6 +97,7 @@ static void theme() {
   s.Colors[ImGuiCol_CheckMark]={.21f,.27f,.54f,1};
   s.Colors[ImGuiCol_SliderGrab]={.27f,.35f,.65f,1};
   s.Colors[ImGuiCol_SliderGrabActive]={.17f,.25f,.55f,1};
+  s.Colors[ImGuiCol_PlotHistogram]={.27f,.35f,.65f,1};
   s.Colors[ImGuiCol_Header]={.77f,.84f,.95f,1};
   s.Colors[ImGuiCol_HeaderHovered]={.69f,.78f,.92f,1};
   s.Colors[ImGuiCol_HeaderActive]={.61f,.72f,.89f,1};
@@ -116,6 +119,7 @@ int main(int argc,char** argv) try {
     fs::path value=argv[++i];
     if(key=="--runner")p.runner=value;else if(key=="--game")p.game=value;
     else if(key=="--module")p.module=value;else if(key=="--user-dir")p.user=value;
+    else if(key=="--resources")p.resources=value;else if(key=="--disc")p.disc=value;
     else if(key=="--screenshot")p.screenshot=value;
     else if(key=="--screenshot-page")p.screenshot_page=std::stoi(value.string());
     else if(key=="--width")p.width=std::stoi(value.string());
@@ -124,13 +128,22 @@ int main(int argc,char** argv) try {
     else throw std::runtime_error("Unknown option: "+key);
   }
   if(p.pointer_test && p.screenshot.empty())throw std::runtime_error("--pointer-test requires --screenshot.");
-  if(p.width<820 || p.height<680 || p.screenshot_page<0 || p.screenshot_page>9)
-    throw std::runtime_error("Window must be at least 820 x 680 and page must be 0 through 9.");
+  if(p.width<820 || p.height<680 || p.screenshot_page<0 || p.screenshot_page>10)
+    throw std::runtime_error("Window must be at least 820 x 680 and page must be 0 through 10.");
   if(p.screenshot_scale<1 || p.screenshot_scale>3 || (p.screenshot_scale!=1 && p.screenshot.empty()))
     throw std::runtime_error("--screenshot-scale requires --screenshot and a scale from 1 to 3.");
-  for(const auto& path:{p.runner,p.game/"sys/main.dol",p.module})
-    if(!fs::is_regular_file(path))throw std::runtime_error("Missing game component: "+path.string());
   if(p.user.empty())throw std::runtime_error("A dedicated --user-dir is required.");
+  // Packaged builds prepare the game in the profile; development builds pass it in.
+  xd::setup::Layout layout{p.resources,p.user};
+  const bool managed=layout.bundled();
+  if(managed){if(p.game.empty())p.game=layout.game();if(p.module.empty())p.module=layout.module();}
+  for(const auto& path:managed?std::vector<fs::path>{p.runner}:std::vector<fs::path>{p.runner,p.game/"sys/main.dol",p.module})
+    if(!fs::is_regular_file(path))throw std::runtime_error("Missing game component: "+path.string());
+  bool ready=!managed || (p.game==layout.game() && p.module==layout.module() ? layout.ready() : fs::is_regular_file(p.module));
+  xd::setup::Job job;std::mutex picked_mutex;std::string picked;
+  // After an update changes the recompiler, rebuild from the files already extracted.
+  if(managed && !p.disc.empty()){ready=false;job.start(layout,p.disc);}
+  else if(managed && !ready && fs::is_regular_file(layout.game()/"sys/main.dol"))job.start(layout,{});
   xd::Settings settings=xd::Settings::load(p.user);
 #ifdef __APPLE__
   const char* backends[]={"Metal","OGL"};
@@ -140,9 +153,18 @@ int main(int argc,char** argv) try {
   if(settings.backend!=backends[0] && settings.backend!=backends[1])settings.backend=backends[0];
   if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))throw std::runtime_error(SDL_GetError());
   float dpi=SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());if(dpi<1)dpi=1;
-  auto* window=SDL_CreateWindow("Pokemon XD | Settings",static_cast<int>(p.width*dpi),static_cast<int>(p.height*dpi),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  auto* window=SDL_CreateWindow("Galeforce | Pokémon XD",static_cast<int>(p.width*dpi),static_cast<int>(p.height*dpi),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if(!window)throw std::runtime_error(SDL_GetError());
   SDL_SetWindowMinimumSize(window,static_cast<int>(820*dpi),static_cast<int>(680*dpi));
+  // The dialog callback can run on another thread; it only hands over a path.
+  std::pair<std::mutex*,std::string*> picked_target{&picked_mutex,&picked};
+  auto choose_disc=[&] {
+    static const SDL_DialogFileFilter filters[]={{"GameCube disc images","iso;rvz;gcm;ciso;gcz;wia;nfs"},{"All files","*"}};
+    SDL_ShowOpenFileDialog([](void* data,const char* const* files,int) {
+      auto* target=static_cast<std::pair<std::mutex*,std::string*>*>(data);
+      if(files && files[0]){std::lock_guard lock(*target->first);*target->second=files[0];}
+    },&picked_target,window,filters,2,nullptr,false);
+  };
   auto* renderer=SDL_CreateRenderer(window,nullptr);
   if(!renderer)throw std::runtime_error(SDL_GetError());
   SDL_SetRenderVSync(renderer,1);
@@ -169,13 +191,16 @@ int main(int argc,char** argv) try {
   int active_slot=settings.option("SaveSlot");std::string backup_choice;
   struct Binding {const char* key;std::array<char,256> value{};};
   std::vector<Binding> bindings;
+  const fs::path pad_path=p.user/"Config/GCPadNew.ini";
+  auto load_bindings=[&] {xd::Ini pad(pad_path);for(auto& b:bindings){auto v=pad.get("GCPad1",b.key,"");std::snprintf(b.value.data(),b.value.size(),"%s",v.c_str());}};
+  auto backup_pad=[&] {if(fs::exists(pad_path))fs::copy_file(pad_path,pad_path.string()+".backup-"+xd::stamp());};
   for(auto key:{"Device","Buttons/A","Buttons/B","Buttons/X","Buttons/Y","Buttons/Z","Buttons/Start",
       "Triggers/L","Triggers/R","Triggers/L-Analog","Triggers/R-Analog","Main Stick/Up","Main Stick/Down",
       "Main Stick/Left","Main Stick/Right","C-Stick/Up","C-Stick/Down","C-Stick/Left","C-Stick/Right",
       "D-Pad/Up","D-Pad/Down","D-Pad/Left","D-Pad/Right","Rumble/Motor"}) {
-    Binding b{key};auto value=xd::Ini(p.user/"Config/GCPadNew.ini").get("GCPad1",key,"");
-    std::snprintf(b.value.data(),b.value.size(),"%s",value.c_str());bindings.push_back(b);
+    bindings.push_back(Binding{key});
   }
+  load_bindings();
   std::string controller;int page=p.screenshot_page;
   auto refresh=[&] {
     for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);opened_gamepads.clear();
@@ -187,6 +212,15 @@ int main(int argc,char** argv) try {
     }
     SDL_free(ids);
   };refresh();
+  // Automatic controls follow whichever gamepad is connected when the game starts.
+  auto prepare_controls=[&] {
+    if(!settings.auto_controls)return;
+    refresh();xd::write_automatic_controls(p.user,controllers.empty()?"":controllers.front().second,settings.option("DeadZone"));load_bindings();
+  };
+  auto launch=[&] {active_slot=settings.option("SaveSlot");prepare_controls();child=play(p,settings);last_backup=last_recovery=SDL_GetTicks();};
+  auto use_custom_controls=[&] {
+    settings.auto_controls=false;xd::Ini own(p.user/"xd-settings.ini");own.set("Launcher","Controls","Custom");own.save();
+  };
   ImVec2 pointer_toggle{},pointer_save{};
   const fs::path live=p.user/"Live";
   xd::Ini live_state(fs::path{});std::vector<std::pair<int,std::string>> move_names;
@@ -230,7 +264,14 @@ int main(int argc,char** argv) try {
         }
         if(!expression.empty()){std::snprintf(bindings[capture_binding].value.data(),256,"`%s`",expression.c_str());capture_binding=-1;status="Input captured. Apply custom bindings to save it.";continue;}
       }
+      if(event.type==SDL_EVENT_DROP_FILE && managed && event.drop.data){std::lock_guard lock(picked_mutex);picked=event.drop.data;}
       ImGui_ImplSDL3_ProcessEvent(&event);if(event.type==SDL_EVENT_QUIT){if(child)status="Close the game window before closing settings.";else quit=true;}}
+    auto setup=job.status();
+    if(managed) {
+      std::string disc;{std::lock_guard lock(picked_mutex);disc.swap(picked);}
+      if(!disc.empty() && !setup.running && !child){ready=false;job.start(layout,disc);setup=job.status();}
+      if(setup.done && !ready){ready=true;page=0;status="Your game is ready. Adjust any settings, then choose Save & play.";}
+    }
     if(child) {int code=0;pid_t ended=waitpid(child,&code,WNOHANG);if(ended==child) {
       if(settings.option("BackupMinutes")>0)try{xd::backup_card(p.user,active_slot);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
       child=0;status=WIFEXITED(code)&&WEXITSTATUS(code)==0?"Game closed. Ready to play again.":"The game stopped unexpectedly. Open the log folder for details.";}}
@@ -270,9 +311,53 @@ int main(int argc,char** argv) try {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX()+10*dpi);ImGui::SetCursorPosY(ImGui::GetCursorPosY()+13*dpi);
     ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1,1,1,1));ImGui::SetWindowFontScale(1.5f);ImGui::TextUnformatted("XD");ImGui::SetWindowFontScale(1);ImGui::PopStyleColor();
     ImGui::SetCursorScreenPos(ImVec2(start.x+80*dpi,start.y+3*dpi));
-    ImGui::SetWindowFontScale(1.65f);ImGui::TextUnformatted("Pokémon XD");ImGui::SetWindowFontScale(1);
-    ImGui::SetCursorPosX(104*dpi);hint((std::string("Gale of Darkness  /  Settings ")+xd::SettingsVersion).c_str());
+    ImGui::SetWindowFontScale(1.65f);ImGui::TextUnformatted("Galeforce");ImGui::SetWindowFontScale(1);
+    ImGui::SetCursorPosX(104*dpi);hint((std::string("Pokémon XD: Gale of Darkness  /  ")+xd::SettingsVersion).c_str());
     ImGui::SetCursorScreenPos(ImVec2(start.x,start.y+83*dpi));
+    if(managed && !ready) {
+      ImGui::BeginChild("setup",ImVec2(0,ImGui::GetContentRegionAvail().y-70*dpi),ImGuiChildFlags_AlwaysUseWindowPadding);
+      heading("Set up your game","Galeforce prepares your own copy of Pokémon XD: Gale of Darkness on this computer. Nothing is uploaded and no game files are downloaded.");
+      const bool have_game=fs::is_regular_file(layout.game()/"sys/main.dol");
+      if(setup.running || setup.failed) {
+        const char* steps[]={"Check your disc","Extract game files","Translate game code","Build native code"};
+        auto* list=ImGui::GetWindowDrawList();
+        for(int i=0;i<4;i++) {
+          bool finished=i+1<setup.index,current=i+1==setup.index;
+          auto pos=ImGui::GetCursorScreenPos();float radius=7*dpi;
+          ImVec2 centre(pos.x+radius+2*dpi,pos.y+ImGui::GetTextLineHeight()/2);
+          if(finished)list->AddCircleFilled(centre,radius,IM_COL32(41,122,77,255));
+          else if(current)list->AddCircle(centre,radius,setup.failed?IM_COL32(178,46,46,255):IM_COL32(51,69,135,255),0,2.5f*dpi);
+          else list->AddCircle(centre,radius,IM_COL32(150,158,172,255),0,1.5f*dpi);
+          ImGui::SetCursorScreenPos(ImVec2(pos.x+radius*2+14*dpi,pos.y));
+          ImGui::PushStyleColor(ImGuiCol_Text,current || finished?ImVec4(.12f,.16f,.26f,1):ImVec4(.48f,.52f,.60f,1));
+          ImGui::TextUnformatted(steps[i]);ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+      }
+      if(setup.running) {
+        ImGui::ProgressBar(setup.progress<0?-1.0f*static_cast<float>(ImGui::GetTime()):static_cast<float>(setup.progress),ImVec2(-1,10*dpi),"");
+        hint(setup.index==4?"Building native code for your computer. This takes a few minutes the first time; keep this window open.":"Keep this window open.");
+        ImGui::Spacing();if(ImGui::Button("Cancel"))job.cancel();
+      } else {
+        if(setup.failed){ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.70f,.18f,.18f,1));ImGui::TextWrapped("%s",setup.error.c_str());ImGui::PopStyleColor();ImGui::Spacing();}
+        ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.20f,.27f,.53f,1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.28f,.36f,.66f,1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.15f,.20f,.43f,1));
+        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1,1,1,1));
+        if(ImGui::Button("Choose disc image...",ImVec2(220*dpi,42*dpi)))choose_disc();
+        ImGui::PopStyleColor(4);
+        if(have_game){ImGui::SameLine();if(ImGui::Button("Try again with current files",ImVec2(260*dpi,42*dpi)))job.start(layout,{});}
+        hint("Select an .iso, .rvz or .gcm image of the USA release (GXXE01), or drop it onto this window. Galeforce extracts it and builds native code for your computer, which takes a few minutes the first time.");
+      }
+      if((setup.running || setup.failed) && ImGui::CollapsingHeader("Details")) {
+        ImGui::BeginChild("setup-log",ImVec2(0,200*dpi),ImGuiChildFlags_Borders);
+        for(const auto& line:job.log())ImGui::TextUnformatted(line.c_str());
+        if(ImGui::GetScrollY()>=ImGui::GetScrollMaxY())ImGui::SetScrollHereY(1);
+        ImGui::EndChild();
+      }
+      ImGui::EndChild();ImGui::Spacing();
+      if(ImGui::Button("Logs",ImVec2(90*dpi,42*dpi)))open_folder(p.user/"Logs");
+    } else {
     const float body_height=ImGui::GetContentRegionAvail().y-108*dpi;
     ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(.18f,.21f,.40f,1));
     ImGui::BeginChild("navigation",ImVec2(190*dpi,body_height),ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -281,8 +366,8 @@ int main(int argc,char** argv) try {
     ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(.34f,.40f,.64f,1));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered,ImVec4(.28f,.34f,.56f,1));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive,ImVec4(.39f,.46f,.69f,1));
-    const char* pages[]={"Display","Performance","Audio","Controls","Game","Camera","Accessibility","Saves","Cheats","Companion"};
-    for(int i=0;i<10;i++) {
+    const char* pages[]={"Display","Performance","Audio","Controls","Game","Camera","Accessibility","Saves","Cheats","Companion","Game files"};
+    for(int i=0;i<(managed?11:10);i++) {
       if(ImGui::Selectable(pages[i],page==i,0,ImVec2(0,26*dpi)))page=i;
     }
     if(body_height>570*dpi) {
@@ -350,9 +435,15 @@ int main(int argc,char** argv) try {
       }
       if(page==3) {
         heading("Controls","Play with a keyboard or connect your favorite gamepad.");
+        ImGui::Spacing();
+        if(ImGui::Checkbox("Set up controls automatically",&settings.auto_controls)) {
+          if(settings.auto_controls)backup_pad();
+          dirty=true;
+        }
+        hint(settings.auto_controls?"Each time you play, the keyboard and the first connected gamepad both control player 1.":"Your custom controller profile is used as saved.");
         ImGui::Spacing();ImGui::TextUnformatted("Keyboard");
         ImGui::TextWrapped("A: X    B: Z    Start: Return\nMove: Arrow keys    X: C    Y: S");
-        hint("These are the default bindings. Existing custom controller profiles are preserved.");
+        hint("Automatic controls use these keys. Gamepads use the standard GameCube layout.");
         ImGui::Separator();ImGui::TextUnformatted("Gamepad");
         if(ImGui::Button("Refresh connected controllers"))refresh();
         field("Controller");
@@ -362,13 +453,12 @@ int main(int argc,char** argv) try {
         }
         ImGui::BeginDisabled(controller.empty());
         if(ImGui::Button("Use gamepad profile"))try {
-          auto path=p.user/"Config/GCPadNew.ini";
-          if(fs::exists(path))fs::copy_file(path,path.string()+".backup-"+std::to_string(SDL_GetTicks()),fs::copy_options::none);
+          backup_pad();
           std::string error;if(!moderngekko::frontend::GenerateControllerConfig(p.user,controller,&error))throw std::runtime_error(error);
-          for(auto& b:bindings){auto v=xd::Ini(path).get("GCPad1",b.key,"");std::snprintf(b.value.data(),b.value.size(),"%s",v.c_str());}
+          load_bindings();use_custom_controls();
           status="Gamepad profile saved. Previous bindings were backed up.";
         }catch(const std::exception& e){status=e.what();}
-        ImGui::EndDisabled();hint("Creates standard GameCube bindings and backs up any existing profile.");
+        ImGui::EndDisabled();hint("Maps only the selected gamepad, turns off automatic controls, and backs up the previous profile.");
         field("Stick dead zone");dirty|=ImGui::SliderInt("##deadzone",&settings.option("DeadZone"),0,50,"%d%%");
         const char* prompts[]={"GameCube","Xbox","PlayStation"};field("Button guide");
         dirty|=ImGui::Combo("##prompts",&settings.option("PromptStyle"),prompts,3);
@@ -397,10 +487,9 @@ int main(int argc,char** argv) try {
             ImGui::PopID();}
           if(ImGui::Button("Apply custom bindings"))try {
             if(bindings.front().value[0]==0)throw std::runtime_error("Select a gamepad profile or load keyboard defaults before applying bindings.");
-            auto path=p.user/"Config/GCPadNew.ini";if(fs::exists(path))fs::copy_file(path,path.string()+".backup-"+xd::stamp());
-            xd::Ini pad(path);for(const auto& b:bindings)pad.set("GCPad1",b.key,b.value.data());
+            backup_pad();xd::Ini pad(pad_path);for(const auto& b:bindings)pad.set("GCPad1",b.key,b.value.data());
             pad.set("GCPad1","Main Stick/Dead Zone",std::to_string(settings.option("DeadZone")));
-            pad.set("GCPad1","C-Stick/Dead Zone",std::to_string(settings.option("DeadZone")));pad.save();status="Controller 1 bindings saved; previous profile backed up.";
+            pad.set("GCPad1","C-Stick/Dead Zone",std::to_string(settings.option("DeadZone")));pad.save();use_custom_controls();status="Controller 1 bindings saved; previous profile backed up.";
           }catch(const std::exception& e){status=e.what();}
         }
 
@@ -474,7 +563,7 @@ int main(int argc,char** argv) try {
       hint("Snapshots save running game memory separately. They are build-specific and do not rewind saves already written to the memory card. Ordinary in-game saving is recommended.");
       auto recovery=p.user/"Recovery"/("slot-"+std::to_string(settings.option("SaveSlot")+1)+".sav");
       ImGui::BeginDisabled(!fs::is_regular_file(recovery));if(ImGui::Button("Launch recovery snapshot"))try{
-        settings.save(p.user);dirty=false;p.recovery=recovery;active_slot=settings.option("SaveSlot");child=play(p,settings);p.recovery.clear();last_backup=last_recovery=SDL_GetTicks();status="Recovery launched. Ordinary memory-card saves are unchanged.";
+        settings.save(p.user);dirty=false;p.recovery=recovery;launch();p.recovery.clear();status="Recovery launched. Ordinary memory-card saves are unchanged.";
       }catch(const std::exception& e){p.recovery.clear();status=e.what();}ImGui::EndDisabled();
       if(ImGui::Button("Open save folders"))open_folder(p.user);
     }
@@ -591,6 +680,17 @@ int main(int argc,char** argv) try {
         }
       }
     }
+    if(page==10 && managed) {
+      heading("Game files","Your disc, and the native code built from it on this computer.");
+      ImGui::TextUnformatted("Pokémon XD: Gale of Darkness (USA)");
+      hint(("Prepared in "+layout.root().string()).c_str());
+      ImGui::Spacing();
+      if(ImGui::Button("Rebuild native code")){ready=false;job.start(layout,{});}
+      hint("Translates and builds the game module again from your extracted disc. Saves and settings are unchanged.");
+      if(ImGui::Button("Use a different disc image..."))choose_disc();
+      hint("The current game files are replaced only after the new disc is verified.");
+      if(ImGui::Button("Open game folder"))open_folder(layout.root());
+    }
     ImGui::EndChild();ImGui::EndDisabled();ImGui::Spacing();
     ImGui::BeginDisabled(child!=0);
     auto save=[&] {settings.save(p.user);dirty=false;status="Settings saved.";};
@@ -598,7 +698,7 @@ int main(int argc,char** argv) try {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.28f,.36f,.66f,1));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.15f,.20f,.43f,1));
     ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1,1,1,1));
-    if(ImGui::Button(child?"Game running":"Save & play",ImVec2(166*dpi,42*dpi)))try{save();active_slot=settings.option("SaveSlot");child=play(p,settings);last_backup=last_recovery=SDL_GetTicks();status="Game running. Close its window to change settings.";}catch(const std::exception& e){status=e.what();}
+    if(ImGui::Button(child?"Game running":"Save & play",ImVec2(166*dpi,42*dpi)))try{save();launch();status="Game running. Close its window to change settings.";}catch(const std::exception& e){status=e.what();}
     ImGui::PopStyleColor(4);ImGui::SameLine();
     if(ImGui::Button("Save settings",ImVec2(145*dpi,42*dpi)))try{save();}catch(const std::exception& e){status=e.what();}
     auto save_min=ImGui::GetItemRectMin(),save_max=ImGui::GetItemRectMax();
@@ -613,6 +713,7 @@ int main(int argc,char** argv) try {
     ImGui::SameLine();ImGui::SetCursorPosX(ImGui::GetWindowWidth()-114*dpi);
     if(ImGui::Button("Logs",ImVec2(90*dpi,42*dpi)))open_folder(p.user/"Logs");
     ImGui::Spacing();hint((std::string(dirty?"Unsaved changes. ":"")+status).c_str());
+    }
     ImGui::End();ImGui::Render();
     if(capture)SDL_SetRenderTarget(renderer,capture);
     // Geometry and clip rectangles must share the logical-to-pixel transform.

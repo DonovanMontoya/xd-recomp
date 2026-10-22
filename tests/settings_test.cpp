@@ -31,6 +31,26 @@ int main() {
   assert(restored.get("Settings","AspectRatio","")=="2" && restored.get("Settings","wideScreenHack","")=="False");
   assert(restored.get("Settings","HiresTextures","")=="False");
   assert(xd::Ini(root/"GameSettings/GXXE01.ini").get("Video_Settings","SafeTextureCacheColorSamples","")=="0");
+  // A pad section holding only dead zones leaves Dolphin without a device, so the
+  // launcher manages it. A profile with a device is kept until the player opts in.
+  auto controls=root/"controls";std::filesystem::create_directories(controls/"Config");
+  {std::ofstream f(controls/"Config/GCPadNew.ini");f<<"[GCPad1]\nMain Stick/Dead Zone = 15\n";}
+  assert(xd::Settings::load(controls).auto_controls);
+  {std::ofstream f(controls/"Config/GCPadNew.ini");f<<"[GCPad1]\nDevice = SDL/0/Pad\nButtons/A = `Button A`\n";}
+  auto custom=xd::Settings::load(controls);assert(!custom.auto_controls);
+  custom.save(controls);assert(!xd::Settings::load(controls).auto_controls);
+  custom.auto_controls=true;custom.save(controls);assert(xd::Settings::load(controls).auto_controls);
+  xd::write_automatic_controls(controls,"",20);
+  xd::Ini keyboard(controls/"Config/GCPadNew.ini");
+  assert(!keyboard.get("GCPad1","Device","").empty() && keyboard.get("GCPad1","Buttons/A","")=="`X`");
+  assert(keyboard.get("GCPad1","Main Stick/Dead Zone","")=="20" && keyboard.get("GCPad1","Rumble/Motor","").empty());
+  xd::write_automatic_controls(controls,"SDL/0/Xbox Wireless Controller",15);
+  xd::Ini both(controls/"Config/GCPadNew.ini");
+  assert(both.get("GCPad1","Device","")=="SDL/0/Xbox Wireless Controller");
+  auto a=both.get("GCPad1","Buttons/A","");
+  assert(a.starts_with("`Button A` | `")&&a.ends_with(":X`"));
+  assert(both.get("GCPad1","Buttons/Start","").starts_with("`Start` | `"));
+  assert(xd::Settings::load(controls).option("DeadZone")==15);
   std::filesystem::remove_all(root);
-  std::cout<<"Settings roundtrip, upstream parser, and existing profiles verified.\n";
+  std::cout<<"Settings roundtrip, upstream parser, existing profiles and automatic controls verified.\n";
 }

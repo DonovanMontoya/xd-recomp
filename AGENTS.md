@@ -54,9 +54,9 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   slots, back up before restore, stage before retention pruning, and keep recovery
   snapshots separate from ordinary disk saves. Never autoload a snapshot.
 
-## Status and next steps (2026-10-20)
+## Status and next steps (2026-10-22)
 
-- Experimental alpha, Settings 0.6.0. `frontend/version.hpp` is authoritative.
+- Experimental alpha, launcher 0.7.0. `frontend/version.hpp` is authoritative.
   Public distribution is superproject source and pinned submodule links only.
   GPL-3.0-only terms and dependency notices are in `LICENSE` and `NOTICE.md`.
   The bounded history/dependency review is recorded in `docs/publication-audit.md`;
@@ -89,6 +89,15 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 - Use `docs/decomp-integration.md` for published timing, text, camera and layout
   findings. These remove broad decomp prerequisites, but do not prove hook/runtime
   correctness. `docs/player-features.md` carries feature acceptance scenarios.
+- Galeforce (`./xd release`, `docs/galeforce-app.md`) is the distributable launcher: it bundles
+  dtk, DolRecomp, pinned LLVM clang/lld and module support sources, and builds the
+  game module on the player's machine from their disc (`frontend/game_setup.hpp`).
+  Never bundle game data or a built module; keep the packager audit. Releases are
+  drafts until the owner reviews the bundle and publishes. Changing anything that
+  affects module builds changes the build ID and triggers a player-side rebuild.
+  Packaged scratch-profile setup (UI and worker) and a windowed Metal boot to the
+  startup screens were measured; Gatekeeper on a fresh Mac, file dialog/drop,
+  gameplay from the release app and hosted CI are unverified.
 - Avoid full module rebuilds while decomp builds are running; frontend-only builds
   are light. Generated modules and packaged apps stay private; source licensing
   does not establish eligibility for a game binary release.

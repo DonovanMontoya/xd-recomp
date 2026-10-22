@@ -1,5 +1,8 @@
 # First-time setup
 
+On an Apple Silicon Mac, the [Galeforce app](galeforce-app.md) prepares your disc without
+a source checkout or compiler. This guide covers building from source.
+
 The setup assistant opens in your browser, but runs on your computer. It accepts
 your disc image, verifies the extracted executable, prepares the local build,
 and opens the game settings. It does not download a game or send your disc to a
