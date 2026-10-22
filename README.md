@@ -49,8 +49,8 @@ for the prerequisite details and help with missing tools.
    stays on this computer.
 
 4. Select **Open settings**, configure your controller if needed, then choose
-   **Save & play**. Start with the original defaults; try previews individually
-   after the game works.
+   **Play**. Settings save as you change them. Start with the original defaults;
+   try previews individually after the game works.
 
 You don't need to install dtk separately or enter extraction/build commands for
 this path. Setup checks the basic tools but does not install system packages or

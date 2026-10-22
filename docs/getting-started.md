@@ -73,7 +73,7 @@ internet connection.
    fetching, game/runtime building, and finishing. Expand **Build details** for
    command output.
 4. Select **Open settings**, keep the original defaults for the first test,
-   configure your controller if needed, then choose **Save & play**.
+   configure your controller if needed, then choose **Play**.
 
 On Mac, finishing uses the existing rollback-capable installer to package the
 private local app at `build/mac/Pokemon XD.app`. That installer can open the app

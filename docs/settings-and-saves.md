@@ -31,7 +31,7 @@ leaves player 1 unmapped. With **Set up controls automatically** (the default
 unless the profile already names a device), every launch rewrites the file so the
 keyboard and the first connected SDL gamepad both drive player 1; the gamepad is
 the default device and keyboard bindings use device-qualified expressions.
-Remapping or **Use gamepad profile** switches `[Launcher] Controls` to `Custom`.
+Saving custom bindings or **Use gamepad** switches `[Launcher] Controls` to `Custom`.
 
 The selected Metal backend travels through the runtime command line. The pinned
 frontend INI parser accepts Vulkan/OpenGL values, so writing `Metal` into that
@@ -43,6 +43,11 @@ It replaces selected keys rather than regenerating the profile from a fixed
 schema. Each file is written to a temporary sibling and renamed after a checked
 close. Saving several INI files is not one atomic transaction across the set.
 Don't infer crash consistency for the entire profile from a single-file rename.
+
+The launcher has no separate save step. It writes settings as soon as a control
+finishes changing (sliders on release), again before **Play**, and on exit.
+Settings are disabled while the game runs, so a running game never sees a
+half-applied profile.
 
 ## Options become launch-time environment
 

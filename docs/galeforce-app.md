@@ -2,8 +2,8 @@
 
 Galeforce is the downloadable launcher. A player opens it, selects their own USA disc
 image, and Galeforce prepares the game on their computer. It then shows the usual
-settings, controls, cheats, saves and Companion pages, and **Save & play**
-starts the game. Players don't need Python, Git, a compiler or a source clone.
+settings, controls, cheats, saves and Companion pages. Settings save as they
+change, and **Play** starts the game. Players don't need Python, Git, a compiler or a source clone.
 
 A release contains no disc data, extracted files, translated code or game
 module. The game module is a translation of the retail executable, so each

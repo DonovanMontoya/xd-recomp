@@ -8,11 +8,11 @@ release-readiness checks.
 ## Install a pack
 
 1. Obtain a Dolphin-format pack compatible with retail USA XD (`GXXE01`).
-2. In the launcher, open **Game → Fast-forward and texture packs → Open texture
-   folder**.
+2. In the launcher, open **Game**, then choose **Open folder** next to
+   **Texture folder**.
 3. Extract the pack's texture files into that folder. Keep the pack's texture
    filenames intact; named subdirectories inside the game folder are fine.
-4. Enable **Load replacement textures**, then choose **Save & play**. Restart
+4. Turn on **Replacement textures**, then choose **Play**. Restart
    the game when changing packs or comparing enabled/disabled behavior.
 
 The folder is under this project's profile, not your separate Dolphin profile:

@@ -13,7 +13,7 @@ Darkness**. This download contains no game data: you need your own retail
    takes a few minutes the first time and needs about 3 GB of free space.
    Nothing is uploaded.
 4. Set up graphics, controls and any optional enhancements or cheats, then
-   choose **Save & play**.
+   choose **Play**. Settings save as you change them.
 
 Saves and settings are kept in
 `~/Library/Application Support/Pokemon XD Recomp`, so updating Galeforce keeps them.
