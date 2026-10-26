@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import install_mac
 import package_mac
 import package_release
+import module_support
 from version import settings_version
 
 
@@ -90,9 +91,10 @@ class PackagingTests(unittest.TestCase):
                 (root / 'frontend').mkdir()
                 shutil_source = ROOT / 'frontend/version.hpp'
                 (root / 'frontend/version.hpp').write_text(shutil_source.read_text())
-                for name in ('xd.py', 'package_mac.py', 'version.py', 'install_mac.py'):
+                for name in ('xd.py', 'package_mac.py', 'version.py', 'install_mac.py', 'module_support.py'):
                     (root / 'scripts' / name).write_text('old' if root == project else 'new')
             (payload / 'frontend/new.hpp').write_text('// new')
+            (payload / 'frontend/module.cmake').write_text('# module support')
             (payload / 'frontend/camera_ranges.h').write_text('// hook ranges')
             (payload / 'frontend/camera_ranges.md').write_text('Hook audit notes')
             module = project / 'build/module/gGXXE01_recomp.dylib'
@@ -127,6 +129,7 @@ class PackagingTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         install_mac.install(project, payload)
                     self.assertEqual((project / 'scripts/xd.py').read_text(), 'old')
+                    self.assertEqual((project / 'scripts/module_support.py').read_text(), 'old')
                     self.assertFalse((project / 'frontend/new.hpp').exists())
                     self.assertFalse((project / 'frontend/camera_ranges.h').exists())
                     self.assertEqual(app.exists(), existing)
@@ -136,6 +139,7 @@ class PackagingTests(unittest.TestCase):
                     install_mac.install(project, payload)
                     self.assertEqual((app / 'marker').read_text(), 'new app')
                     self.assertEqual((project / 'scripts/xd.py').read_text(), 'new')
+                    self.assertEqual((project / 'scripts/module_support.py').read_text(), 'new')
                     self.assertEqual((project / 'frontend/camera_ranges.h').read_text(), '// hook ranges')
                     self.assertEqual((project / 'frontend/camera_ranges.md').read_text(), 'Hook audit notes')
                 self.assertEqual(user.read_text(), 'untouched save sentinel')
@@ -189,6 +193,62 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(first, package_release.build_id(resources))
             (resources / 'recomp/module_export.c').write_text('changed')
             self.assertNotEqual(first, package_release.build_id(resources))
+
+    def test_native_support_is_packaged_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'original.c'
+            original = '#include "generated.h"\n  return dolrecomp_call(ctx, address);\n'
+            source.write_text(original)
+            exports = '{\n  global:\n    staticrecomp_get_module;\n  local:\n    *;\n};\n'
+            (root / 'module.exports').write_text(exports)
+            destination = root / 'recomp'
+            module_support.prepare(source, destination)
+            output = destination / 'module_export.c'
+            text = output.read_text()
+            self.assertIn('xd_native_service(ctx, address)', text)
+            self.assertIn('DOLRECOMP_ENABLE_REPLACEMENTS', text)
+            self.assertIn('strcmp(MODULE_GAME_ID, "GXXE01")', text)
+            self.assertTrue(text.endswith('#include "direct_calls_module.h"\n'))
+            for name in module_support.HEADERS:
+                self.assertEqual((destination / name).read_bytes(),
+                                 (ROOT / 'frontend' / name).read_bytes())
+            self.assertIn('staticrecomp_get_module;\n    xd_direct_calls;',
+                          (destination / 'module.exports').read_text())
+            self.assertEqual((root / 'module.exports').read_text(), exports)
+            first = output.stat().st_mtime_ns
+            module_support.prepare(source, destination)
+            self.assertEqual(output.stat().st_mtime_ns, first)
+            self.assertEqual(source.read_text(), original)
+            initial_id = package_release.build_id(root)
+            (destination / 'native_services.h').write_text('changed support')
+            self.assertNotEqual(package_release.build_id(root), initial_id)
+            source.write_text(original * 2)
+            with self.assertRaisesRegex(RuntimeError, 'pinned module glue'):
+                module_support.prepare(source, destination)
+            source.write_text(original)
+            (root / 'module.exports').write_text('{ local: *; };\n')
+            with self.assertRaisesRegex(RuntimeError, 'pinned module exports'):
+                module_support.prepare(source, destination)
+
+    def test_gamecube_memory_header_is_prepared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'include/core').mkdir(parents=True)
+            original = ('static u8* get_ram_ptr(CPUState* cpu) {\n'
+                        '    // Check MEM2 (EXRAM) first as it is much more common in Wii titles\n'
+                        '    if (cpu->exram) {\n        return cpu->exram;\n    }\n')
+            (root / 'include/core/cpu.h').write_text(original)
+            (root / 'include/core/types.h').write_text('typedef unsigned u32;\n')
+            module_support.prepare_cpu_header(root / 'include', root / 'support')
+            text = (root / 'support/core/cpu.h').read_text()
+            self.assertEqual((root / 'support/core/types.h').read_text(), 'typedef unsigned u32;\n')
+            self.assertIn('if (0 && cpu->exram) {', text)
+            self.assertNotIn('Check MEM2', text)
+            self.assertEqual((root / 'include/core/cpu.h').read_text(), original)
+            (root / 'include/core/cpu.h').write_text('changed')
+            with self.assertRaisesRegex(RuntimeError, 'pinned runtime header'):
+                module_support.prepare_cpu_header(root / 'include', root / 'support')
 
     def test_pinned_downloads_are_hashed(self):
         for name, expected in package_release.LLVM_ASSETS.values():

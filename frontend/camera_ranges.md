@@ -30,6 +30,15 @@ labels. Static range/callback tests cannot establish actual runtime observation
 or performance; verify hook activity and native/fallback counters in game on a
 supported host before claiming success.
 
+The runtime integration in `performance.cmake` sorts and merges the configured
+ranges once, then uses binary search for membership. The native burst first
+rejects 64-byte pages absent from a small hashed filter; collisions still use
+the exact search. Non-REL modules retain direct chunk lookup even with forced
+ranges present. This preserves the exact covered addresses, including user
+ranges, and avoids repeated range scans and relocation resolution. It does not
+remove the interpreter workaround. See
+[performance investigation](../docs/performance.md) for measured Mac results.
+
 `camera_ranges_test.c` exercises defaults, each option, every option pair, all
 options, fast/instant text, preserved user ranges, descriptor capacity, and
 absence of unrelated camera ranges. Compile with the ModernGekko include path

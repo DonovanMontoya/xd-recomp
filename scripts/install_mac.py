@@ -43,6 +43,8 @@ def install(project, payload=None):
             sources = list((payload / 'frontend').glob('*'))
             sources += [payload / 'scripts' / name for name in
                         ('xd.py', 'package_mac.py', 'version.py', 'install_mac.py')]
+            if (payload / 'frontend/module.cmake').is_file():
+                sources.append(payload / 'scripts/module_support.py')
             for source in sources:
                 if not source.is_file() or source.suffix not in ('.c', '.cpp', '.h', '.hpp', '.cmake', '.py', '.md'):
                     raise RuntimeError(f'Invalid or missing source payload: {source}')
