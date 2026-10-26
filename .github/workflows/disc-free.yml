@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: false
-      # Only the pinned ModernGekko source is needed, no recursive Dolphin checkout.
-      - run: git submodule update --init lib/ModernGekko
+      # Pinned tool/integration sources only; no recursive Dolphin checkout.
+      - run: git submodule update --init lib/ModernGekko lib/DolRecomp
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from install_mac import check_version  # noqa: E402
 from setup import DTK_HASHES, DTK_VERSION, digest, dtk_asset  # noqa: E402
 from version import settings_version  # noqa: E402
+from module_support import prepare as prepare_module_support, prepare_cpu_header  # noqa: E402
 
 VERSION = settings_version(ROOT)
 RUNTIME_BUILD = ROOT / 'lib/ModernGekko/build'
@@ -101,12 +102,13 @@ def toolchain(key, destination):
 def support(destination):
     """Game-independent module sources compiled together with the player's translation."""
     destination.mkdir(parents=True)
-    shutil.copy2(CHASSIS / 'module-template/module_export.c', destination)
-    shutil.copy2(CHASSIS / 'module-template/module.exports', destination)
+    # Also writes the version script with the direct-call export.
+    prepare_module_support(CHASSIS / 'module-template/module_export.c', destination)
     shutil.copy2(CHASSIS / 'Source/Core/Core/PowerPC/StaticRecomp/StaticRecompABI.h', destination)
     for part in ('include/core', 'src/core'):
         shutil.copytree(CHASSIS / 'GXRuntime' / part, destination / 'GXRuntime' / part,
                         ignore=shutil.ignore_patterns('__pycache__'))
+    prepare_cpu_header(CHASSIS / 'GXRuntime/include', destination / 'GXRuntime/include')
 
 
 def build_id(resources):

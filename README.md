@@ -140,10 +140,11 @@ is retained for generic experiments.
 
 ## Testing and contributing
 
-On Linux/WSL, run the disc-free checks with Python, Bash, and C/C++ compilers:
+On Linux/WSL, run the disc-free checks with Python, Bash, CMake 3.20 or newer,
+and C/C++ compilers:
 
 ```sh
-git submodule update --init lib/ModernGekko
+git submodule update --init lib/ModernGekko lib/DolRecomp
 python3 scripts/check_portable.py
 ```
 

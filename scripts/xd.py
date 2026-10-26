@@ -51,14 +51,14 @@ def module_path():
 
 def translator(args):
     run("cmake", "-S", ROOT / "lib/DolRecomp", "-B", TRANSLATOR.parent,
-        "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON")
+        "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
+        f"-DCMAKE_PROJECT_DolRecomp_INCLUDE={ROOT / 'frontend/codegen.cmake'}")
     run("cmake", "--build", TRANSLATOR.parent, "-j", args.jobs)
 
 
 def translate(args):
     dol = verify_game()
-    if not TRANSLATOR.is_file():
-        translator(args)
+    translator(args)
     # Invalidate generated code when either the input or translator changes.
     identity = hashlib.sha256(dol.read_bytes() + TRANSLATOR.read_bytes()).hexdigest()
     stamp = GENERATED / "xd-input.sha256"
@@ -75,6 +75,7 @@ def module(args):
     run("cmake", "-S", CHASSIS / "module-template", "-B", MODULE_BUILD,
         "-G", "Ninja", "-DGAME_ID=GXXE01", f"-DGENERATED_DIR={GENERATED}",
         f"-DGXRUNTIME_DIR={CHASSIS / 'GXRuntime'}",
+        f"-DCMAKE_PROJECT_recompcore_module_INCLUDE={ROOT / 'frontend/module.cmake'}",
         f"-DRECOMPCORE_MODULE_OPT_LEVEL={args.opt}")
     run("cmake", "--build", MODULE_BUILD, "-j", args.jobs)
 
@@ -278,7 +279,6 @@ def main():
             verify_game(temporary)
             temporary.rename(GAME)
     elif args.command == "build":
-        translator(args)
         module(args)
         runtime(args)
     elif args.command == "verify":

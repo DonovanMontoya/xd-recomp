@@ -591,7 +591,7 @@ int main(int argc,char** argv) try {
       const char* filters[]={"Game default","1x","2x","4x","8x","16x"};int filter=settings.anisotropy+1;
       choice("Texture filtering","Keeps distant and angled surfaces clear.",filter,filters,6);settings.anisotropy=filter-1;
       flag("Vertical sync","Prevents screen tearing. Turn it off to compare performance.",settings.vsync);
-      flag("Show frame rate in the title bar",nullptr,settings.fps);
+      flag("Show frame rate and game speed in the title bar","100% speed means normal game time. Lower values slow motion, audio, and input response.",settings.fps);
     }
     if(page==2) {
       ui::title("Audio");ui::section("audio");
