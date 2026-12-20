@@ -101,3 +101,19 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 - Avoid full module rebuilds while decomp builds are running; frontend-only builds
   are light. Generated modules and packaged apps stay private; source licensing
   does not establish eligibility for a game binary release.
+
+## Native source port (branch `feat/native-port`)
+
+- `docs/native-port.md` is the plan and measured baseline. The port compiles
+  xd-decomp (pinned at `lib/xd-decomp`, `update = none`) for the host CPU. It does
+  not link, boot or render yet; the recomp stays the playable path until parity is
+  measured. Report census, boot and frame results, never only compilation.
+- Never edit `lib/xd-decomp`. Decomp edits are ordered patches in
+  `port/patches/xd-decomp`, applied by `scripts/port_tree.py` to `build/port/decomp`.
+  Guard every host change with `TARGET_PC` so the MWCC build stays byte-matching;
+  run the decomp's SHA-1 build gate before moving patches upstream.
+- Disc and save formats keep retail layout via `be<T>`/`ptr32<T>` over the guest
+  arena; only proven runtime-only structs drop MWCC size assertions. Keep save data
+  byte-compatible with GameCube cards.
+- The census and port builds generate private headers from `main.dol` under
+  `build/port`; a port binary is a native game module and is never distributed.

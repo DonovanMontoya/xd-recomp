@@ -1,0 +1,76 @@
+/*
+ * Forced include for host (PC) builds of xd-decomp sources.
+ *
+ * The decompilation targets Metrowerks CodeWarrior for the Gekko CPU. This
+ * header maps the compiler intrinsics it uses to portable equivalents so the
+ * same sources can be parsed and compiled by GCC/Clang. It must not change
+ * game semantics: anything that cannot be expressed portably is left
+ * undefined so the census reports it instead of silently compiling.
+ *
+ * Intrinsics are redirected through macros to xd_port_* functions because
+ * several decomp headers declare them as ordinary functions (for example
+ * `f64 __frsqrte(f64);`). The macros turn those into redeclarations of the
+ * inline definitions below.
+ */
+#ifndef XD_PORT_MWCC_COMPAT_H
+#define XD_PORT_MWCC_COMPAT_H
+
+/* No includes: the decomp ships its own libc headers, and system headers
+   would collide with them. Use compiler builtin types and functions only. */
+typedef __UINT32_TYPE__ xd_port_u32;
+typedef __INTPTR_TYPE__ xd_port_intptr;
+typedef __UINTPTR_TYPE__ xd_port_uintptr;
+
+#define XD_PORT 1
+#define TARGET_PC 1
+
+#ifdef __cplusplus
+/* C++17 removed `register` as a storage class; MWCC-era code uses it often. */
+#define register
+#endif
+
+#if !defined(_MSC_VER)
+/* Section/alignment placement has no meaning on the host. */
+#define __declspec(x)
+#endif
+
+static inline int xd_port_cntlzw(xd_port_u32 x) { return x ? __builtin_clz(x) : 32; }
+static inline double xd_port_fabs(double x) { return __builtin_fabs(x); }
+static inline float xd_port_fabsf(float x) { return __builtin_fabsf(x); }
+static inline int xd_port_abs(int x) { return x < 0 ? -x : x; }
+/* Gekko estimates have ~12-bit precision; exact values are a superset. */
+static inline double xd_port_frsqrte(double x) { return 1.0 / __builtin_sqrt(x); }
+static inline float xd_port_fres(float x) { return 1.0f / x; }
+
+/* There is no Gekko cache or store queue to order on the host. */
+static inline void xd_port_sync(void) {}
+
+/* dcbz zeroes one aligned 32-byte cache block; that side effect is real. */
+static inline void xd_port_dcbz(void* base, xd_port_intptr offset)
+{
+    xd_port_uintptr block = ((xd_port_uintptr)base + (xd_port_uintptr)offset) & ~(xd_port_uintptr)31;
+    __builtin_memset((void*)block, 0, 32);
+}
+
+/* rlwimi: rotate `rs` left by `sh`, insert into `ra` under mask MB..ME. */
+static inline xd_port_u32 xd_port_rlwimi(xd_port_u32 ra, xd_port_u32 rs, int sh, int mb, int me)
+{
+    xd_port_u32 rot = sh ? (rs << sh) | (rs >> (32 - sh)) : rs;
+    xd_port_u32 begin = 0xFFFFFFFFu >> mb;
+    xd_port_u32 end = 0xFFFFFFFFu << (31 - me);
+    xd_port_u32 mask = mb <= me ? (begin & end) : (begin | end);
+    return (rot & mask) | (ra & ~mask);
+}
+
+#define __cntlzw(x) xd_port_cntlzw(x)
+#define __fabs(x) xd_port_fabs(x)
+#define __fabsf(x) xd_port_fabsf(x)
+#define __abs(x) xd_port_abs(x)
+#define __frsqrte(x) xd_port_frsqrte(x)
+#define __fres(x) xd_port_fres(x)
+#define __sync() xd_port_sync()
+#define __dcbz(base, offset) xd_port_dcbz((void*)(base), (xd_port_intptr)(offset))
+#define __rlwimi(ra, rs, sh, mb, me) xd_port_rlwimi((ra), (rs), (sh), (mb), (me))
+#define __memcpy(d, s, n) __builtin_memcpy((d), (s), (n))
+
+#endif

@@ -1,0 +1,204 @@
+diff --git a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cstddef b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cstddef
+index cd142bc..76de828 100644
+--- a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cstddef
++++ b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cstddef
+@@ -11,8 +11,16 @@ extern "C" {
+ #define NULL 0
+ #endif
+ 
++#ifdef TARGET_PC
++typedef __SIZE_TYPE__ size_t;
++#else
+ typedef unsigned long size_t;
++#endif
++#ifdef TARGET_PC
++typedef __PTRDIFF_TYPE__ ptrdiff_t;
++#else
+ typedef long ptrdiff_t;
++#endif
+ 
+ #ifndef __cplusplus
+ typedef unsigned short wchar_t;
+diff --git a/include/PowerPC_EABI_Support/compat/types.h b/include/PowerPC_EABI_Support/compat/types.h
+index a9d7150..6bf8b42 100644
+--- a/include/PowerPC_EABI_Support/compat/types.h
++++ b/include/PowerPC_EABI_Support/compat/types.h
+@@ -4,14 +4,26 @@ typedef signed char s8;
+ typedef unsigned char u8;
+ typedef signed short s16;
+ typedef unsigned short u16;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
+ typedef signed long long s64;
+ typedef unsigned long long u64;
+ typedef float f32;
+ typedef double f64;
+ typedef int BOOL;
++#ifdef TARGET_PC
++typedef __SIZE_TYPE__ size_t;
++#else
+ typedef unsigned long size_t;
++#endif
+ typedef unsigned int uint;
+ #define TRUE 1
+ #define FALSE 0
+diff --git a/include/dolphin/types.h b/include/dolphin/types.h
+index 7696082..4e16433 100644
+--- a/include/dolphin/types.h
++++ b/include/dolphin/types.h
+@@ -6,8 +6,16 @@ typedef unsigned char          u8;
+ typedef signed   short int     s16;
+ typedef unsigned short int     u16;
+ typedef unsigned int           uint;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed   long          s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long          u32;
++#endif
+ typedef signed   long long int s64;
+ typedef unsigned long long int u64;
+ 
+@@ -33,7 +41,9 @@ typedef int BOOL;
+ 
+ #define FALSE 0
+ #define TRUE 1
++#if !defined(TARGET_PC) || !defined(__cplusplus)
+ #define nullptr 0
++#endif
+ 
+ #if defined(__MWERKS__)
+ #define AT_ADDRESS(addr) : (addr)
+diff --git a/include/game/menuPdaDPMonitorListLayout.hpp b/include/game/menuPdaDPMonitorListLayout.hpp
+index eddac66..121a41d 100644
+--- a/include/game/menuPdaDPMonitorListLayout.hpp
++++ b/include/game/menuPdaDPMonitorListLayout.hpp
+@@ -6,8 +6,16 @@ typedef signed char s8;
+ typedef unsigned char u8;
+ typedef signed short int s16;
+ typedef unsigned short int u16;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
+ typedef float f32;
+ typedef double f64;
+ #define NULL ((void *)0)
+diff --git a/include/game/menuPdaLayout.hpp b/include/game/menuPdaLayout.hpp
+index 4fa1226..1124c1d 100644
+--- a/include/game/menuPdaLayout.hpp
++++ b/include/game/menuPdaLayout.hpp
+@@ -6,8 +6,16 @@ typedef signed char s8;
+ typedef unsigned char u8;
+ typedef signed short int s16;
+ typedef unsigned short int u16;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
+ typedef float f32;
+ typedef double f64;
+ #define NULL ((void *)0)
+diff --git a/include/game/menuPokemonChangeLayout.hpp b/include/game/menuPokemonChangeLayout.hpp
+index 0bcfc08..633adb4 100644
+--- a/include/game/menuPokemonChangeLayout.hpp
++++ b/include/game/menuPokemonChangeLayout.hpp
+@@ -6,8 +6,16 @@ typedef signed char s8;
+ typedef unsigned char u8;
+ typedef signed short int s16;
+ typedef unsigned short int u16;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
+ typedef float f32;
+ typedef double f64;
+ #endif
+diff --git a/include/game/menuWorldMapMXLayout.hpp b/include/game/menuWorldMapMXLayout.hpp
+index 3ff143a..5a328d5 100644
+--- a/include/game/menuWorldMapMXLayout.hpp
++++ b/include/game/menuWorldMapMXLayout.hpp
+@@ -6,8 +6,16 @@ typedef signed char s8;
+ typedef unsigned char u8;
+ typedef signed short int s16;
+ typedef unsigned short int u16;
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
+ typedef float f32;
+ typedef double f64;
+ #endif
+diff --git a/include/libc/stddef.h b/include/libc/stddef.h
+index 88e6c0f..0fea26c 100644
+--- a/include/libc/stddef.h
++++ b/include/libc/stddef.h
+@@ -3,7 +3,11 @@
+ 
+ #define offsetof(type, member)	((size_t) &(((type *) 0)->member))
+ 
++#ifdef TARGET_PC
++typedef __SIZE_TYPE__ size_t;
++#else
+ typedef unsigned long size_t;
++#endif
+ 
+ #ifndef NULL
+ #define NULL 0L
+diff --git a/src/game/pxdvs/GSAPI/GSmovie/THPInternal.h b/src/game/pxdvs/GSAPI/GSmovie/THPInternal.h
+index 4a63e0c..0939790 100644
+--- a/src/game/pxdvs/GSAPI/GSmovie/THPInternal.h
++++ b/src/game/pxdvs/GSAPI/GSmovie/THPInternal.h
+@@ -5,8 +5,16 @@ typedef unsigned char u8;
+ typedef signed char s8;
+ typedef unsigned short u16;
+ typedef signed short s16;
++#ifdef TARGET_PC
++typedef unsigned int u32;
++#else
+ typedef unsigned long u32;
++#endif
++#ifdef TARGET_PC
++typedef signed int s32;
++#else
+ typedef signed long s32;
++#endif
+ typedef signed long long s64;
+ typedef float f32;
+ typedef double f64;

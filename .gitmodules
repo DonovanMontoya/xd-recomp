@@ -4,3 +4,7 @@
 [submodule "lib/DolRecomp"]
 	path = lib/DolRecomp
 	url = https://github.com/ExpansionPak/DolRecomp.git
+[submodule "lib/xd-decomp"]
+	path = lib/xd-decomp
+	url = https://github.com/DonovanMontoya/xd-decomp.git
+	update = none

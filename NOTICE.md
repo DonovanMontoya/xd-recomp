@@ -23,6 +23,12 @@ See the license for the full terms.
 - ModernGekko pins [RecompCore](https://github.com/ExpansionPak/RecompCore),
   derived from Dolphin, at `lib/ModernGekko/vendor/dolphin`. Its `COPYING`,
   file-level notices, and dependency licenses retain their respective terms.
+- The [xd-decomp](https://github.com/DonovanMontoya/xd-decomp) decompilation is
+  pinned under `lib/xd-decomp` for the experimental native port, with its pinned
+  [musyx](https://github.com/AxioDL/musyx) submodule. Both are CC0 1.0; see their
+  `LICENSE` files. Host-port edits are kept as patches in `port/patches/xd-decomp`.
+  The decomp's data initializer headers are generated locally from the supplied
+  retail executable and, like any port binary built from them, are not distributed.
 - Dear ImGui, SDL, fmt, and other transitive dependencies retain their upstream
   licenses. Their notices remain in the pinned dependency source trees; this
   project-wide notice does not relicense them.

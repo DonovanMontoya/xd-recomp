@@ -2,3 +2,5 @@ scripts/*.command text eol=lf
 *.command text eol=lf
 *.sh text eol=lf
 xd text eol=lf
+# Decomp patches must apply to LF trees on every platform.
+port/patches/** -text
