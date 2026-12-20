@@ -204,7 +204,7 @@ def main() -> int:
                "-x", "c++" if is_cxx else "c",
                f"-std={args.cxx_std if is_cxx else args.c_std}",
                "-fsyntax-only", "-w", "-fsigned-char", "-fmax-errors=50",
-               "-include", str(PRELUDE), *defines, *includes, str(source)]
+               "-include", str(PRELUDE), *defines, *includes, f"-I{ROOT / 'port/include'}", str(source)]
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         errors, counts = classify(proc.stderr)
         if proc.returncode != 0:

@@ -1,0 +1,77 @@
+diff --git a/include/game/maximum/GSAPI/baselib/archive.h b/include/game/maximum/GSAPI/baselib/archive.h
+index c72043c..5d49293 100644
+--- a/include/game/maximum/GSAPI/baselib/archive.h
++++ b/include/game/maximum/GSAPI/baselib/archive.h
+@@ -1,12 +1,13 @@
+ #ifndef HSD_ARCHIVE_H
+ #define HSD_ARCHIVE_H
+ #include <libc/stddef.h>
++#include <port_types.h>
+ typedef struct HSD_ArchiveHeader {
+-    unsigned int file_size, data_size, nb_reloc, nb_public, nb_extern;
++    BE(unsigned int) file_size, data_size, nb_reloc, nb_public, nb_extern;
+     unsigned char version[4], pad[8];
+ } HSD_ArchiveHeader;
+-typedef struct HSD_ArchiveRelocationInfo { unsigned int offset; } HSD_ArchiveRelocationInfo;
+-typedef struct HSD_ArchivePublicInfo { unsigned int offset, symbol; } HSD_ArchivePublicInfo;
++typedef struct HSD_ArchiveRelocationInfo { BE(unsigned int) offset; } HSD_ArchiveRelocationInfo;
++typedef struct HSD_ArchivePublicInfo { BE(unsigned int) offset, symbol; } HSD_ArchivePublicInfo;
+ typedef HSD_ArchivePublicInfo HSD_ArchiveExternInfo;
+ typedef struct HSD_Archive {
+     HSD_ArchiveHeader header;
+@@ -20,6 +21,8 @@ typedef struct HSD_Archive {
+     unsigned int flags;
+     void* top_ptr;
+ } HSD_Archive;
++typedef char HSD_ArchiveHeaderSize[sizeof(HSD_ArchiveHeader) == 0x20 ? 1 : -1];
++typedef char HSD_ArchivePublicInfoSize[sizeof(HSD_ArchivePublicInfo) == 0x8 ? 1 : -1];
+ int HSD_ArchiveParse(HSD_Archive*, unsigned char*, size_t);
+ void* HSD_ArchiveGetPublicAddress(HSD_Archive*, const char*);
+ #endif
+diff --git a/include/port_types.h b/include/port_types.h
+new file mode 100644
+index 0000000..cd3a8da
+--- /dev/null
++++ b/include/port_types.h
+@@ -0,0 +1,23 @@
++#ifndef XD_PORT_TYPES_H
++#define XD_PORT_TYPES_H
++/*
++ * Retail-layout field spellings shared by the original build and the native
++ * port. Under MWCC they are the plain types, so the matching build is
++ * unchanged. Under TARGET_PC (C++) they keep the retail size, offsets and byte
++ * order on a 64-bit little-endian host; see the port's port/guest.hpp.
++ *
++ *   BE(T)          big-endian scalar field
++ *   GPTR(T)        32-bit guest pointer field (pointee lives in the guest arena)
++ *   GUEST_ADDR(p)  the 32-bit address of p, as retail relocation code computes it
++ */
++#if defined(TARGET_PC) && defined(__cplusplus)
++#include <port/guest.hpp>
++#define BE(T) xd::be<T>
++#define GPTR(T) xd::ptr32<T>
++#define GUEST_ADDR(p) xd::to_guest(p)
++#else
++#define BE(T) T
++#define GPTR(T) T*
++#define GUEST_ADDR(p) ((unsigned int)(p))
++#endif
++#endif
+diff --git a/src/game/maximum/GSAPI/baselib/archive.cpp b/src/game/maximum/GSAPI/baselib/archive.cpp
+index 11c3537..55c6889 100644
+--- a/src/game/maximum/GSAPI/baselib/archive.cpp
++++ b/src/game/maximum/GSAPI/baselib/archive.cpp
+@@ -5,10 +5,10 @@ extern void OSReport(const char*, ...);
+ static inline void Locate(HSD_Archive* archive)
+ {
+     unsigned int i;
+-    unsigned int* ptr;
++    BE(unsigned int)* ptr;
+     for (i = 0; i < archive->header.nb_reloc; i++) {
+-        ptr = (unsigned int*)(archive->data + archive->reloc_info[i].offset);
+-        *ptr += (unsigned int)archive->data;
++        ptr = (BE(unsigned int)*)(archive->data + archive->reloc_info[i].offset);
++        *ptr += GUEST_ADDR(archive->data);
+     }
+ }
+ int HSD_ArchiveParse(HSD_Archive* archive, unsigned char* src, size_t file_size)

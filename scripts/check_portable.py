@@ -29,14 +29,17 @@ def main():
             ROOT / f'tests/{name}_test.c', '-lm', '-o', executable)
         run(executable)
     for name in ('settings', 'saves', 'widescreen', 'game_setup', 'fallback_ranges', 'hook_filter', 'native_regions',
-                 'direct_calls'):
+                 'direct_calls', 'port_guest'):
         sources = [ROOT / f'tests/{name}_test.cpp']
         if name == 'settings':
             sources.append(ROOT / 'lib/ModernGekko/tools/frontend_config.cpp')
+        if name == 'port_guest':
+            sources.append(ROOT / 'port/src/guest.cpp')
         libraries = ['-pthread', *(['-ldl'] if sys.platform.startswith('linux') else [])] if name == 'game_setup' else []
         executable = OUT / name
         run(os.environ.get('CXX', 'g++'), '-std=c++20', '-Wall', '-Wextra',
             '-I', ROOT / 'frontend', '-I', ROOT / 'lib/ModernGekko/tools',
+            '-I', ROOT / 'port/include',
             *sources, *libraries, '-o', executable)
         run(executable)
     # Configure the real mod-loader patch without recursive hardware dependencies.

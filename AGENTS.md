@@ -115,5 +115,7 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 - Disc and save formats keep retail layout via `be<T>`/`ptr32<T>` over the guest
   arena; only proven runtime-only structs drop MWCC size assertions. Keep save data
   byte-compatible with GameCube cards.
+- `scripts/port_archive_probe.py` must keep parsing every HSD archive on the disc
+  with all relocations in range; rerun it after changing guest types or archive code.
 - The census and port builds generate private headers from `main.dol` under
   `build/port`; a port binary is a native game module and is never distributed.

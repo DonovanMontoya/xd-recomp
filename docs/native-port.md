@@ -1,7 +1,10 @@
 # Native source port (experimental)
 
-The xd-decomp project reached 100% matched code (99.19% data) for retail USA
-GXXE01 at commit `308839a8`. This branch starts a port that compiles that C/C++
+The xd-decomp project is complete for retail USA GXXE01. The port pins commit
+`b3e00f5`. A local rebuild on 2026-12-19 (WSL, the decomp's own pinned MWCC
+toolchain) reported 737 / 737 units linked, 100.00% code and 100.00% data
+matched. Both `main.dol` and the all-source `source.dol` reproduced retail SHA-1
+`ff9e752e…` byte for byte. This branch starts a port that compiles that C/C++
 source for the host CPU, instead of translating `main.dol` and running it with
 ModernGekko's Dolphin-derived hardware and fallback CPU.
 
@@ -14,7 +17,7 @@ claims gameplay, performance, or parity.
 `scripts/port_census.py` syntax-checks every unit configured by the decomp with
 the host compiler, using that unit's own include paths and defines. Baseline
 (2026-12-19): WSL Ubuntu, g++/gcc 13.3, `-std=gnu++17` / `gnu11`, decomp
-`308839a8`, patch `0001-host-integer-widths.patch`.
+`b3e00f5` (no source changes since `308839a8`), patches 0001–0002.
 
 | | Units parsing on a 64-bit host |
 |---|---:|
@@ -38,6 +41,36 @@ The static hazard scan also counts code that compiles but cannot work as written
 fixed console RAM addresses, hardware registers and the GX write-gather pipe,
 pointers rebuilt from integers, MWCC `asm` bodies, and physical/cached address
 conversions. The current counts are in `build/port/census/report.md`.
+
+### First real-data result: HSD archives
+
+`scripts/port_archive_probe.py` compiles the decomp's own `archive.cpp` for
+x86-64 with the retail-layout types from patch 0002. It then runs every resource
+on the verified disc through `HSD_ArchiveParse`, after loading it into the guest
+arena. The probe decodes the fsys containers and LZSS itself, following the
+decomp's algorithm. Result on 2026-12-19:
+
+| | |
+|---|---:|
+| fsys containers / resources | 2,540 / 8,416 |
+| LZSS decode failures | 0 |
+| HSD archives parsed by decomp code | 1,390 |
+| Relocated pointers inside their archive's data | 3,167,628 / 3,167,628 |
+| Public symbols resolved | 1,406 / 1,406 |
+
+Archives are exactly fsys resource types 1, 2 and 12. This shows that the
+retail relocation arithmetic works over the guest arena with big-endian fields.
+It does not cover the descriptor graphs those archives contain (scene, joint,
+mesh, material, texture and animation descriptors). They are the next formats to
+annotate.
+
+Two more port rules came out of this work. Runtime structs such as `FsysQueue`
+store callback function pointers in `u32` fields, which need a function-token
+table rather than `ptr32`. Some decomp files also declare SDK functions with C++
+linkage (for example `OSReport` in `archive.cpp`) while the SDK defines them in
+C. MWCC tolerated that, but a host link will not, so linkage must be unified
+before the link milestone. Windows builds will use Clang, as Galeforce already
+bundles it: `guest.hpp` relies on GCC/Clang builtins.
 
 ## The data-model problem
 
@@ -122,19 +155,28 @@ modified. Every host change is guarded by `TARGET_PC`, which MWCC never defines.
 This is transitional. The port will need thousands of guarded edits, and a long
 patch stack is hard to maintain. The intended next step is an upstream
 `TARGET_PC` policy in xd-decomp, with the retail SHA-1 build as a required gate.
-That is an owner decision. Patch 0001 has not yet been built with MWCC. Its
-changes are confined to `TARGET_PC` branches, but the gate should still be run.
+That is an owner decision.
+
+**Matching gate.** Patches 0001–0002 were applied to a clean worktree of the
+pinned decomp and built with its MWCC toolchain on 2026-12-19. `main.dol` and
+`source.dol` both reproduced retail SHA-1 `ff9e752e…`. Repeat this for every new
+patch: create a worktree at the pin, `git apply` the series, copy `orig/GXXE01`,
+then run `python3 configure.py && ninja && ninja source_dol` and
+`python3 tools/check_source_dol.py`.
 
 ## Milestones
 
 Each milestone reports measurements, not just successful compilation.
 
-1. **Baseline (this change).** Submodule pinned, patched tree, census: 374 / 733
-   units parse.
-2. **Parse everything needed.** Classify the 423 failing layout assertions as
-   disc-format or runtime. Add `port/include/port/guest.hpp` (`be<T>`,
-   `ptr32<T>`, the arena). Remove unbuilt SDK/debugger units from the port unit
-   list. Target: every game unit and every retained SDK unit parses.
+1. **Baseline. Done.** Submodule pinned, patched tree, census: 374 / 733 units
+   parse.
+2. **Parse everything needed. Started.** `port/include/port/guest.hpp` (`be<T>`,
+   `ptr32<T>`, the arena) and the decomp-side `port_types.h` exist, with a
+   disc-free unit test, and HSD archives pass on real data. Remaining: classify
+   the 423 failing layout assertions as disc-format or runtime, annotate the HSD
+   descriptor graph and the other resource formats, add the function-token
+   table, and remove unbuilt SDK/debugger units from the port unit list. Target:
+   every game unit and every retained SDK unit parses.
 3. **Link and boot headless.** Host SDK stubs plus the DVD-on-files and arena
    implementations; enter `main` and reach the game's first frame loop with
    logging. Report how far boot progresses.
@@ -150,13 +192,40 @@ Each milestone reports measurements, not just successful compilation.
    interpreter-range and register-ABI hook rules then no longer apply to the
    port. Integrate the native build into Galeforce's player-side build.
 
+## Toward a playable PC, Mac and Linux release
+
+"Playable" here means milestones 3–7 are complete on all three platforms. The
+port ships through the existing Galeforce launcher, not a second app: the
+launcher keeps its disc import, verification, controller setup, save slots and
+backups, and gains a native-port game path. Until milestone 7, the recompiled
+build stays the launcher's default.
+
+Play options in the native port are ordinary source changes instead of runtime
+hooks, so they can be broader than the recomp's:
+
+| Option | Native-port implementation |
+|---|---|
+| Widescreen (default off) | World aspect via the game camera's perspective; the HUD stays 4:3 and edge-anchored through XD's mirrored sprite projection. Framebuffer-copy and shadow orthographic passes keep their original projection |
+| 60 FPS (default off) | XD's native 60 Hz presentation (lock rate 0), elapsed-time accounting unchanged; frame-time logging before it is advertised |
+| Internal resolution, MSAA, anisotropic filtering | GX backend render-target scale; EFB copies and readbacks scaled consistently |
+| Battle speed, text speed / instant text | Battle wait helpers, waza timeline and `_msgMainSub` mode, following `docs/decomp-integration.md`; command order, RNG and prompts unchanged |
+| Skip intro movies, faster boot | Title flow and THP playback |
+| Texture packs | Keep the Dolphin pack format the recomp supports; the loader is reimplemented in the GX backend, since the recomp's loader lives in Dolphin VideoCommon |
+| Companion and gameplay options | Existing `Live/` protocol and gameplay options, read directly from game state |
+
+Each option keeps the acceptance scenarios in `docs/player-features.md`.
+Windows builds use Clang. Mac builds use Metal and Linux uses Vulkan through the
+chosen GX backend. Distribution keeps the Galeforce model: the player's own disc
+feeds a local build, and no game data or built binary is shipped.
+
 ## Commands
 
 ```sh
 git submodule update --init --checkout lib/xd-decomp
 git -C lib/xd-decomp submodule update --init extern/musyx
-python3 scripts/port_tree.py      # build/port/decomp with patches applied
-python3 scripts/port_census.py    # build/port/census/report.{md,json}
+python3 scripts/port_tree.py           # build/port/decomp with patches applied
+python3 scripts/port_census.py         # build/port/census/report.{md,json}
+python3 scripts/port_archive_probe.py  # decomp archive parser over the whole disc
 ```
 
 The census verifies the retail `main.dol` SHA-1 and generates the decomp's
