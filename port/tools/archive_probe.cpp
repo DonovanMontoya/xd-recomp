@@ -73,7 +73,7 @@ int main(int argc, char** argv)
         return 2;
     }
     const uint32_t arena = 64u << 20;
-    if (!xd::arena_init(arena)) return 1;
+    if (archive_probe_init(arena) != 0) return 1;
 
     std::vector<fs::path> files;
     for (auto& entry : fs::recursive_directory_iterator(argv[1]))

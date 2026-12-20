@@ -9,6 +9,11 @@
 // MWCC tolerated the mismatch. A host link needs both spellings to agree.
 void OSReport(const char*, ...) {}
 
+extern "C" int archive_probe_init(unsigned int arena_size)
+{
+    return xd::arena_init(arena_size) ? 0 : 1;
+}
+
 extern "C" int archive_probe_parse(unsigned char* src, unsigned int size, ArchiveProbeResult* out)
 {
     static HSD_Archive archive;

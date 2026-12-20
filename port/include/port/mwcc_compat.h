@@ -22,7 +22,12 @@ typedef __INTPTR_TYPE__ xd_port_intptr;
 typedef __UINTPTR_TYPE__ xd_port_uintptr;
 
 #define XD_PORT 1
+/* The guest model (scripts/port_guest.py) compiles unmodified retail-layout
+   code for 32-bit big-endian PowerPC and lowers it with xdlower; host-layout
+   edits guarded by TARGET_PC must not apply there. */
+#ifndef XD_GUEST_MODEL
 #define TARGET_PC 1
+#endif
 
 #ifdef __cplusplus
 /* C++17 removed `register` as a storage class; MWCC-era code uses it often. */

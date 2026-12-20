@@ -35,10 +35,10 @@ PRELUDE = ROOT / "port/include/port/mwcc_compat.h"
 
 # Ordered: the first matching pattern names an error's category.
 ERROR_CATEGORIES = [
-    ("layout-size-check", re.compile(r"size .*of array .* is negative|static assertion failed|static_assert")),
+    ("layout-size-check", re.compile(r"size .*of array .* is negative|array with a negative size|static assertion failed|static_assert")),
     ("inline-asm", re.compile(r"\basm\b|__asm|expected .* before .(nofralloc|entry|blr|mflr|stw|lwz)")),
     ("missing-header", re.compile(r"No such file or directory")),
-    ("pointer-width", re.compile(r"cast from .* to .* loses precision|cast .* pointer .* integer of different size")),
+    ("pointer-width", re.compile(r"cast from .* to .* loses (precision|information)|cast .* pointer .* integer of different size")),
     ("undeclared", re.compile(r"was not declared|undeclared|has not been declared|unknown type name|does not name a type")),
     ("redeclaration", re.compile(r"conflicting (types|declaration)|redefinition|redeclar|previous declaration")),
     ("type-conversion", re.compile(r"invalid conversion|cannot convert|incompatible|narrowing")),
@@ -114,19 +114,30 @@ def split_flags(flags):
             yield flag, None
 
 
-def host_flags(mw_flags, decomp: Path, asset_include: Path):
+def host_flags(mw_flags, decomp: Path, asset_include: Path, overrides=True):
     includes, defines, lang = [], [], None
     for flag, value in split_flags(mw_flags):
         if flag in ("-i", "-I") and value:
             path = asset_include if value.startswith("build/") else decomp / value
             includes.append(f"-I{path}")
         elif flag in ("-d", "-D") and value:
-            defines.append("-D" + HOST_DEFINE_OVERRIDES.get(value, value))
+            defines.append("-D" + (HOST_DEFINE_OVERRIDES.get(value, value) if overrides else value))
         elif flag.startswith("-D") and len(flag) > 2:
-            defines.append("-D" + HOST_DEFINE_OVERRIDES.get(flag[2:], flag[2:]))
+            defines.append("-D" + (HOST_DEFINE_OVERRIDES.get(flag[2:], flag[2:]) if overrides else flag[2:]))
         elif flag == "-lang":
             lang = value
     return includes, defines, lang
+
+
+def char_flag(mw_flags) -> str:
+    """MWCC `-char signed|unsigned`; the last one wins, as on the MWCC command line."""
+    result = "-fsigned-char"
+    for flag, value in split_flags(mw_flags):
+        if flag == "-char" and value in ("signed", "unsigned"):
+            result = f"-f{value}-char"
+        elif flag in ("-char signed", "-char unsigned"):
+            result = "-f" + flag.split()[1] + "-char"
+    return result
 
 
 def classify(stderr: str):
@@ -158,6 +169,9 @@ def main() -> int:
     parser.add_argument("--c-std", default="gnu11")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--only", help="regex selecting unit names")
+    parser.add_argument("--target", help="Clang target triple; powerpc-unknown-eabi checks the decomp under "
+                        "the retail 32-bit big-endian data model")
+    parser.add_argument("--flag", action="append", default=[], help="extra compiler flag (repeatable)")
     args = parser.parse_args()
 
     if args.decomp is None:
@@ -196,6 +210,13 @@ def main() -> int:
     shutil.rmtree(logs, ignore_errors=True)
     logs.mkdir(parents=True)
 
+    clang = "clang" in Path(args.cxx).name
+    limit = ["-ferror-limit=50"] if clang else ["-fmax-errors=50"]
+    target = [f"--target={args.target}"] if args.target else []
+    if target and not clang:
+        print("--target needs Clang (set --cc/--cxx)", file=sys.stderr)
+        return 2
+
     def check(unit):
         lib, name, source, flags = unit
         includes, defines, lang = host_flags(flags, decomp, asset_include)
@@ -203,7 +224,7 @@ def main() -> int:
         cmd = [args.cxx if is_cxx else args.cc,
                "-x", "c++" if is_cxx else "c",
                f"-std={args.cxx_std if is_cxx else args.c_std}",
-               "-fsyntax-only", "-w", "-fsigned-char", "-fmax-errors=50",
+               "-fsyntax-only", "-w", char_flag(flags), *limit, *target, *args.flag,
                "-include", str(PRELUDE), *defines, *includes, f"-I{ROOT / 'port/include'}", str(source)]
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         errors, counts = classify(proc.stderr)
@@ -236,7 +257,8 @@ def main() -> int:
         "decomp_commit": subprocess.run(["git", "-C", str(ROOT / "lib/xd-decomp"), "rev-parse", "HEAD"],
                                         capture_output=True, text=True).stdout.strip(),
         "port_patches": sorted(p.name for p in (ROOT / "port/patches/xd-decomp").glob("*.patch")),
-        "compiler": {"cc": args.cc, "cxx": args.cxx, "c_std": args.c_std, "cxx_std": args.cxx_std},
+        "compiler": {"cc": args.cc, "cxx": args.cxx, "c_std": args.c_std, "cxx_std": args.cxx_std,
+                     "target": args.target or "host"},
         "units": len(results), "syntax_ok": passed,
         "by_lib": {k: {"ok": v[0], "total": v[1]} for k, v in sorted(by_lib.items())},
         "error_categories": dict(categories.most_common()),
@@ -248,9 +270,10 @@ def main() -> int:
 
     lines = [
         "# Native port compile census", "",
-        f"Decomp `{report['decomp_commit'][:8]}`, {args.cxx} -std={args.cxx_std} / {args.cc} -std={args.c_std}, syntax-only.",
-        "Passing units only parse and type-check on a 64-bit host. Nothing is linked or run.", "",
-        f"**{passed} / {len(results)} units parse on the host.**", "",
+        f"Decomp `{report['decomp_commit'][:8]}`, {args.cxx} -std={args.cxx_std} / {args.cc} -std={args.c_std}, "
+        f"target {args.target or 'host'}, syntax-only.",
+        "Passing units only parse and type-check. Nothing is linked or run.", "",
+        f"**{passed} / {len(results)} units parse for target {args.target or 'host'}.**", "",
         "| Library | OK | Total |", "|---|---:|---:|",
         *[f"| {k} | {v[0]} | {v[1]} |" for k, v in sorted(by_lib.items())], "",
         "| Error category | Errors | Units where dominant |", "|---|---:|---:|",

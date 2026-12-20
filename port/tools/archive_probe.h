@@ -11,6 +11,8 @@ struct ArchiveProbeResult {
     char first_public[48];
 };
 
+/* Prepares guest memory with at least `arena_size` bytes at guest 0x80000000. */
+extern "C" int archive_probe_init(unsigned int arena_size);
 extern "C" int archive_probe_parse(unsigned char* src, unsigned int size, ArchiveProbeResult* out);
 
 #endif

@@ -104,18 +104,26 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 
 ## Native source port (branch `feat/native-port`)
 
-- `docs/native-port.md` is the plan and measured baseline. The port compiles
-  xd-decomp (pinned at `lib/xd-decomp`, `update = none`) for the host CPU. It does
+- `docs/native-port.md` is the plan and measured baseline. The port uses the guest
+  model: `scripts/port_guest.py` compiles unmodified xd-decomp (pinned at
+  `lib/xd-decomp`, `update = none`) with Clang for `powerpc-unknown-eabi` and
+  `port/tools/xdlower` lowers that IR to host code over a 4 GiB guest window. It does
   not link, boot or render yet; the recomp stays the playable path until parity is
   measured. Report census, boot and frame results, never only compilation.
 - Never edit `lib/xd-decomp`. Decomp edits are ordered patches in
   `port/patches/xd-decomp`, applied by `scripts/port_tree.py` to `build/port/decomp`.
-  Guard every host change with `TARGET_PC` so the MWCC build stays byte-matching;
-  run the decomp's SHA-1 build gate before moving patches upstream.
-- Disc and save formats keep retail layout via `be<T>`/`ptr32<T>` over the guest
-  arena; only proven runtime-only structs drop MWCC size assertions. Keep save data
+  Guest-model edits are MWCC dialect fixes only, guarded by `XD_GUEST_MODEL`;
+  patches 0001–0002 are the superseded host model (`TARGET_PC`). Run the decomp's
+  SHA-1 build gate before moving patches upstream.
+- `xdlower` must fail by name on anything it cannot lower exactly (inline asm it
+  does not recognize, atomics, exceptions, dynamic allocas). Never let it emit a
+  guess. Run `port_guest.py selftest` after changing it, and keep the self-test
+  covering each lowering rule.
+- Host code that replaces guest functions defines them as `xdg_<symbol>` with guest
+  addresses as `uint32_t`, using `port/include/port/guest_runtime.h`. Keep save data
   byte-compatible with GameCube cards.
-- `scripts/port_archive_probe.py` must keep parsing every HSD archive on the disc
-  with all relocations in range; rerun it after changing guest types or archive code.
+- `port_guest.py probe` and `scripts/port_archive_probe.py` must keep parsing every
+  HSD archive on the disc with all relocations in range; rerun them after changing
+  the lowering, the runtime, guest types or archive code.
 - The census and port builds generate private headers from `main.dol` under
   `build/port`; a port binary is a native game module and is never distributed.
