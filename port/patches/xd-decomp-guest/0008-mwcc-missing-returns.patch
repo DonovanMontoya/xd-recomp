@@ -1,0 +1,155 @@
+diff --git a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cctype b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cctype
+index 5def277..31b2e24 100644
+--- a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cctype
++++ b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/cctype
+@@ -75,6 +75,9 @@ int toupper(int c);
+ MSL_INLINE int isalnum(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_alnum);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & (__letter | __digit));
+     #endif
+ }
+ 
+@@ -89,12 +92,18 @@ MSL_INLINE int isalpha(int c) {
+ MSL_INLINE int isblank(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_blank);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (c == ' ' || c == '\t');
+     #endif
+ }
+ 
+ MSL_INLINE int iscntrl(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_cntrl);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & (__control_char | __motion_char));
+     #endif
+ }
+ 
+@@ -109,24 +118,36 @@ MSL_INLINE int isdigit(int c) {
+ MSL_INLINE int isgraph(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_graph);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & (__letter | __digit | __punctuation));
+     #endif
+ }
+ 
+ MSL_INLINE int islower(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_lower);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & __lower_case);
+     #endif
+ }
+ 
+ MSL_INLINE int isprint(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_print);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & (__letter | __digit | __punctuation | __space_char));
+     #endif
+ }
+ 
+ MSL_INLINE int ispunct(int c) {
+     #if !PLATFORM_GCN
+     return (c < 0 || c >= 256) ? 0 : (int)(_current_locale.ctype_cmpt_ptr->ctype_map_ptr[c] & ctype_punct);
++    #elif defined(XD_GUEST_MODEL)
++    /* Empty for GCN (unused by retail); a defined value for the port. */
++    return (int)(__ctype_map[(unsigned char)c] & __punctuation);
+     #endif
+ }
+ 
+diff --git a/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp b/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
+index 9e6ed80..b48426c 100644
+--- a/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
++++ b/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
+@@ -61,6 +61,12 @@ u8 _fsysReadCache(GSfsysCacheRequest* request, u32 identifier, void* destination
+ }
+ static u8 _fsysReadCacheExec(GSfsysCacheRequest* request, u32 identifier, void* destination, u32 length, u32 offset, ARQCallback callback, u32 first, u32 second, u32 third) {
+     GSfsysCache* entry = _fsysGetCacheManage(request->group, request->identifier);
++#ifdef XD_GUEST_MODEL
++    // MWCC's value-less returns leave r3: the null entry or transfer (0).
++    if (!entry) return 0;
++    GSfsysARQTransfer* transfer = _fsysGetNewArq();
++    if (!transfer) return 0;
++#else
+     if (!entry) {
+         if (!entry) return;
+         return 0;
+@@ -70,6 +76,7 @@ static u8 _fsysReadCacheExec(GSfsysCacheRequest* request, u32 identifier, void*
+         if (!transfer) return;
+         return 0;
+     }
++#endif
+     transfer->context = request;
+     transfer->identifier = identifier;
+     transfer->callback = callback;
+@@ -85,7 +92,11 @@ static u8 _fsysReadCacheExec(GSfsysCacheRequest* request, u32 identifier, void*
+         ARQPostRequest(&transfer->request, request->group, 1, priority, (u32)entry->data + offset, (u32)destination, length, _fsysARQCallbackRead);
+         return 1;
+     }
++#ifdef XD_GUEST_MODEL
++    return (u8)(u32)transfer;  // MWCC leaves _fsysGetNewArq's result in r3
++#else
+     return;
++#endif
+ }
+ static void _fsysARQCallbackWrite(u32 request) {
+     GSfsysARQTransfer* transfer = _fsysArq2ArqTrans(request);
+@@ -224,7 +235,12 @@ GSfsysCache* _fsysGetNewCacheManage(u32 group, u32 identifier, u8 persistent, u8
+         if (index >= _fsysCACHEManageSize) index = 0;
+         if (index == _fsysCACHEManageIndex) {
+             // Exhausted pool: release-build assert shape, returns without a value.
++#ifdef XD_GUEST_MODEL
++            // MWCC leaves OSDisableInterrupts' result in r3 (interrupts stay off).
++            if (index == _fsysCACHEManageIndex) return (GSfsysCache*)interrupts;
++#else
+             if (index == _fsysCACHEManageIndex) return;
++#endif
+         }
+     }
+     _fsysCACHEManageIndex = index;
+diff --git a/src/musyx/runtime/synthvoice.c b/src/musyx/runtime/synthvoice.c
+index 936d611..2a28a0f 100644
+--- a/src/musyx/runtime/synthvoice.c
++++ b/src/musyx/runtime/synthvoice.c
+@@ -433,10 +433,17 @@ static u32 voiceAllocateDo(s32 voice, u8 fxFlag) {
+     }
+     if (fxFlag != 0) {
+       voiceFxRunning++;
++#ifdef XD_GUEST_MODEL
++      return voice; /* MWCC: r3 still holds the voice argument */
++#else
+       return;
++#endif
+     }
+     voiceMusicRunning++;
+   }
++#ifdef XD_GUEST_MODEL
++  return voice; /* MWCC falls off the end with the voice argument in r3 */
++#endif
+ }
+ #endif
+ 
+@@ -448,7 +455,12 @@ u32 voiceAllocate(u8 priority, u8 maxVoices,
+ #endif
+                   u8 fxFlag) {
+ #if MUSY_VERSION >= MUSY_VERSION_CHECK(2, 0, 1)
++#ifdef XD_GUEST_MODEL
++  /* Retail returns r3, the found voice, which the inlined voiceAllocateDo keeps. */
++  return voiceAllocateDo(voiceAllocateFind(priority, maxVoices, allocId, fxFlag), fxFlag);
++#else
+   voiceAllocateDo(voiceAllocateFind(priority, maxVoices, allocId, fxFlag), fxFlag);
++#endif
+ #else
+   s32 i;                // r31
+   s32 num;              // r26

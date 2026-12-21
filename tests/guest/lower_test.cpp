@@ -1,9 +1,11 @@
 // Host side of the xdlower self-test: checks lowered guest code against the
 // retail PowerPC data model. Run with: python3 scripts/port_guest.py selftest
 #include "port/guest_runtime.h"
+#include "xd_hooks.h"  // generated from tests/guest/hooks_selftest.txt
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 extern "C" {
 extern uint32_t xdg_g_record;
@@ -17,6 +19,70 @@ int xdg_guest_byval(void);
 int xdg_guest_stack(void);
 uint32_t xdg_guest_pointer_roundtrip(void);
 void xdg_guest_set_bits(uint32_t, uint32_t);
+extern uint32_t xdg_g_volatile;
+uint32_t xdg_guest_hardware(void);
+void xdg_guest_set_fixed(uint32_t);
+int xdg_guest_alloca(int);
+int xdg_guest_kr(void);
+int xdg_guest_inline(void);
+int xdg_guest_ctor_order(void);
+void xdg_guest_fifo_plain(void);
+uint32_t xdg_guest_dma_alignment(void);
+int xdg_guest_use_inlines(int);
+int xdg_guest_sdiv(int, int);
+int xdg_guest_srem(int, int);
+uint32_t xdg_guest_udiv(uint32_t, uint32_t);
+uint32_t xdg_guest_urem(uint32_t, uint32_t);
+long long xdg_guest_sdiv64(long long, long long);
+
+// Hook manifest (lower_cases3.c).
+extern uint32_t xdg_hook_counter;
+int XDH_sel_wrap_ORIG(int);
+int XDH_sel_static_ORIG(int);
+extern uint32_t XDH_sel_export;
+int xdg_hook_intra(int);
+int xdg_hook_via_pointer(int);
+uint32_t xdg_hook_address(void);
+int xdg_hook_cross(int);
+int xdg_hook_static_caller(int);
+int xdg_hook_redirect_outer(int);
+int xdg_hook_source_direct(void);
+int xdg_hook_read_hidden(void);
+}
+
+static int wrap_hits, static_hits, redirect_hits;
+extern "C" int XDH_sel_wrap(int x)
+{
+    wrap_hits++;
+    return XDH_sel_wrap_ORIG(x) + 1;
+}
+extern "C" int XDH_sel_static(int x)
+{
+    static_hits++;
+    return XDH_sel_static_ORIG(x) * 10;
+}
+extern "C" int XDH_sel_redirect(void)
+{
+    redirect_hits++;
+    return 1000;
+}
+
+struct Access {
+    uint32_t address, value;
+    int bytes;
+    bool write;
+};
+static std::vector<Access> accesses;
+
+static uint32_t mmio_read(uint32_t address, int bytes)
+{
+    accesses.push_back({address, 0, bytes, false});
+    return address == 0xCC003014u ? 0x100u : 0u;
+}
+
+static void mmio_write(uint32_t address, uint32_t value, int bytes)
+{
+    accesses.push_back({address, value, bytes, true});
 }
 
 static int failures = 0;
@@ -37,6 +103,13 @@ int main()
         std::fprintf(stderr, "guest runtime failed to start\n");
         return 1;
     }
+    // MEM1's uncached mirror aliases the cached view, in both directions.
+    xd_guest_write32(0xC0001000u, 0x12345678u);
+    CHECK(xd_guest_read32(0x80001000u) == 0x12345678u);
+    xd_guest_write32(0x80001004u, 0x9abcdef0u);
+    CHECK(xd_guest_read32(0xC0001004u) == 0x9abcdef0u);
+    xd_guest_run_ctors();
+    xd_mmio_set_handlers(mmio_read, mmio_write);
 
     // Static data keeps the PowerPC layout and byte order.
     const uint8_t expected[32] = {
@@ -63,6 +136,78 @@ int main()
 
     xdg_guest_set_bits(2, 9);
     CHECK(record[28] == ((2u << 5) | 9u));
+
+    // Hardware registers: volatile and non-volatile accesses reach the handlers
+    // in program order with their width; other volatile data stays in memory.
+    CHECK(xdg_guest_hardware() == 0x101u);
+    CHECK(accesses.size() == 4);
+    if (accesses.size() == 4) {
+        CHECK(accesses[0].write && accesses[0].address == 0xCC00100Au && accesses[0].value == 0x1234 &&
+              accesses[0].bytes == 2);
+        CHECK(accesses[1].write && accesses[1].address == 0xCC008000u && accesses[1].value == 0x61 &&
+              accesses[1].bytes == 1);
+        CHECK(accesses[2].write && accesses[2].address == 0xCC008000u && accesses[2].value == 0x45000002u &&
+              accesses[2].bytes == 4);
+        CHECK(!accesses[3].write && accesses[3].address == 0xCC003014u && accesses[3].bytes == 4);
+    }
+    accesses.clear();
+    xdg_guest_fifo_plain();
+    CHECK(accesses.size() == 4);
+    if (accesses.size() == 4) {
+        const uint32_t values[4] = {1, 2, 0x11223344u, 5};
+        const int widths[4] = {2, 2, 4, 1};
+        for (int i = 0; i < 4; i++)
+            CHECK(accesses[i].write && accesses[i].address == 0xCC008000u && accesses[i].value == values[i] &&
+                  accesses[i].bytes == widths[i]);
+    }
+    const uint8_t volatile_bytes[4] = {0xA1, 0xB2, 0xC3, 0xD4};
+    CHECK(std::memcmp(xd_guest_host(xdg_g_volatile), volatile_bytes, 4) == 0);
+
+    xdg_guest_set_fixed(0xDEADBEEFu);
+    CHECK(xd_guest_read32(0x80000034u) == 0xDEADBEEFu);
+
+    CHECK(xdg_guest_alloca(10) == 55);
+
+    // Integer division follows divw/divwu instead of trapping.
+    CHECK(xdg_guest_sdiv(-7, 2) == -3);
+    CHECK(xdg_guest_srem(-7, 2) == -1);
+    CHECK(xdg_guest_sdiv(7, 0) == 0);
+    CHECK(xdg_guest_sdiv(-7, 0) == -1);
+    CHECK(xdg_guest_srem(7, 0) == 7);
+    CHECK(xdg_guest_srem(-7, 0) == -7);
+    CHECK(xdg_guest_sdiv(INT32_MIN, -1) == -1);
+    CHECK(xdg_guest_srem(INT32_MIN, -1) == INT32_MAX);  // INT32_MIN - (-1 * -1), wrapping
+    CHECK(xdg_guest_udiv(0xFFFFFFFFu, 2) == 0x7FFFFFFFu);
+    CHECK(xdg_guest_udiv(7, 0) == 0);
+    CHECK(xdg_guest_urem(7, 0) == 7);
+    CHECK(xdg_guest_urem(0xFFFFFFFFu, 10) == 5);
+    CHECK(xdg_guest_sdiv64(-9, 2) == -4);
+    CHECK(xdg_guest_kr() == 120608);  // 12 * 10000 + 6 * 100 + 8
+    CHECK(xdg_guest_inline() == 1012);
+    CHECK(xdg_guest_use_inlines(2) == 10);
+    CHECK(xdg_guest_ctor_order() == 12);  // .ctors entries ran once, in order
+    CHECK(xdg_guest_dma_alignment() == 0);  // static objects of 32+ bytes are 32-byte aligned
+
+    // Hooks: intra-unit, function-pointer and cross-unit uses of a wrapped function
+    // reach the host wrapper, and the original still runs once per call.
+    CHECK(xdg_hook_intra(2) == 22);  // (2 * 10 + 1) + 1
+    CHECK(xdg_hook_via_pointer(3) == 31);
+    CHECK(xdg_hook_address() == xd_fn_token(reinterpret_cast<void*>(&XDH_sel_wrap)));
+    CHECK(xdg_hook_cross(4) == 43);
+    CHECK(wrap_hits == 3);
+    CHECK(xd_guest_read32(xdg_hook_counter) == 3);
+    // A static wrap: (1 + 5) * 10, then the caller's * 2; the original ran once.
+    CHECK(xdg_hook_static_caller(1) == 120);
+    CHECK(static_hits == 1);
+    CHECK(xd_guest_read32(xdg_hook_counter) == 103);
+    // A redirect inside a caller that -O2 inlined: only that call is redirected.
+    CHECK(xdg_hook_redirect_outer(1) == 3003);
+    CHECK(xdg_hook_source_direct() == 7);
+    CHECK(redirect_hits == 1);
+    // An exported static: the host reads and writes it through its address holder.
+    CHECK(xd_guest_read32(XDH_sel_export) == 42);
+    xd_guest_write32(XDH_sel_export, 43);
+    CHECK(xdg_hook_read_hidden() == 43);
 
     uint32_t sp = xd_guest_sp;
     CHECK(sp == ((base + arena - (4u << 20)) & ~15u));  // every call restored the stack

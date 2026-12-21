@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Materialize the patched decomp tree used by native-port builds.
 
-Copies the pinned lib/xd-decomp checkout (including extern/musyx) to
-build/port/decomp, then applies port/patches/xd-decomp/*.patch in name order.
-The submodule itself is never modified. Patches keep the original build
-intact: host-only changes are guarded by TARGET_PC, which MWCC never defines.
+Copies the pinned lib/xd-decomp checkout (including extern/musyx) to a
+disposable tree, then applies one patch series in name order:
+
+  guest  port/patches/xd-decomp-guest -> build/port/decomp-guest (guest model;
+         MWCC dialect fixes guarded by XD_GUEST_MODEL)
+  host   port/patches/xd-decomp       -> build/port/decomp (superseded host
+         model; changes guarded by TARGET_PC)
+
+The submodule itself is never modified. MWCC never defines either guard, so the
+original build stays byte-identical.
 
 Each applied patch is committed in the tree's private Git history. After
 editing build/port/decomp, run with --refresh-patch NNNN-name.patch to save the
@@ -23,8 +29,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DECOMP = ROOT / "lib/xd-decomp"
-PATCHES = ROOT / "port/patches/xd-decomp"
-TREE = ROOT / "build/port/decomp"
+SERIES = {
+    "guest": (ROOT / "port/patches/xd-decomp-guest", ROOT / "build/port/decomp-guest"),
+    "host": (ROOT / "port/patches/xd-decomp", ROOT / "build/port/decomp"),
+}
 
 
 def git(*args, cwd: Path, **kw):
@@ -43,18 +51,21 @@ def export(repo: Path, dest: Path) -> None:
         tar.extractall(dest, filter="data")
 
 
-def materialize(tree: Path) -> Path:
+def materialize(tree: Path, patches_dir: Path) -> Path:
     if not (DECOMP / "configure.py").exists():
         sys.exit("lib/xd-decomp is not checked out: git submodule update --init --checkout lib/xd-decomp "
                  "&& git -C lib/xd-decomp submodule update --init extern/musyx")
     if not (DECOMP / "extern/musyx/include").exists():
         sys.exit("extern/musyx is missing: git -C lib/xd-decomp submodule update --init extern/musyx")
-    patches = sorted(PATCHES.glob("*.patch"))
-    stamp_value = pinned_commit() + "\n" + "\n".join(
-        f"{p.name}:{hashlib.sha1(p.read_bytes()).hexdigest()}" for p in patches)
+    patches = sorted(patches_dir.glob("*.patch"))
     stamp = tree.with_name(tree.name + ".stamp")
-    if stamp.exists() and stamp.read_text() == stamp_value:
+    if stamp.exists() and stamp.read_text() == stamp_value(patches):
         return tree
+    if (tree / ".git").exists():
+        dirty = git("status", "--porcelain", cwd=tree, capture_output=True).stdout.strip()
+        if dirty:
+            sys.exit(f"{tree} has unsaved edits; save them with --refresh-patch NNNN-name.patch "
+                     "or discard them before rebuilding the tree")
 
     shutil.rmtree(tree, ignore_errors=True)
     stamp.unlink(missing_ok=True)
@@ -75,29 +86,47 @@ def materialize(tree: Path) -> Path:
         git("-c", "user.name=port-tree", "-c", "user.email=port-tree@localhost",
             "-c", "commit.gpgsign=false", "commit", "-qm", patch.name, cwd=tree)
         print(f"applied {patch.name}")
-    stamp.write_text(stamp_value)
+    stamp.write_text(stamp_value(patches))
     return tree
 
 
-def refresh_patch(tree: Path, name: str) -> None:
+def stamp_value(patches: list[Path]) -> str:
+    return pinned_commit() + "\n" + "\n".join(
+        f"{p.name}:{hashlib.sha1(p.read_bytes()).hexdigest()}" for p in patches)
+
+
+def refresh_patch(tree: Path, patches_dir: Path, name: str) -> None:
+    # Refreshing the newest patch again folds the new edits into it: reopen
+    # its commit so the diff covers the earlier and the new edits.
+    head = git("log", "-1", "--format=%s", cwd=tree, capture_output=True).stdout.strip()
+    if head == name:
+        git("reset", "-q", "--soft", "HEAD~1", cwd=tree)
     git("add", "-A", cwd=tree)
     diff = git("diff", "--cached", "--binary", "HEAD", cwd=tree, capture_output=True).stdout
     if not diff:
         sys.exit("no changes in the port tree")
-    PATCHES.mkdir(parents=True, exist_ok=True)
-    (PATCHES / name).write_text(diff)
-    print(f"wrote {PATCHES / name}")
+    patches_dir.mkdir(parents=True, exist_ok=True)
+    (patches_dir / name).write_bytes(diff.encode())
+    # Commit it so the next --refresh-patch only captures later edits.
+    git("-c", "user.name=port-tree", "-c", "user.email=port-tree@localhost",
+        "-c", "commit.gpgsign=false", "commit", "-qm", name, cwd=tree)
+    # The tree now matches the series, so keep it instead of rebuilding it.
+    tree.with_name(tree.name + ".stamp").write_text(stamp_value(sorted(patches_dir.glob("*.patch"))))
+    print(f"wrote {patches_dir / name}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tree", type=Path, default=TREE)
+    parser.add_argument("--series", choices=sorted(SERIES), default="guest")
+    parser.add_argument("--tree", type=Path, help="override the series' default tree")
     parser.add_argument("--refresh-patch", metavar="NAME")
     args = parser.parse_args()
+    patches_dir, tree = SERIES[args.series]
+    tree = args.tree or tree
     if args.refresh_patch:
-        refresh_patch(args.tree, args.refresh_patch)
+        refresh_patch(tree, patches_dir, args.refresh_patch)
     else:
-        print(materialize(args.tree))
+        print(materialize(tree, patches_dir))
     return 0
 
 

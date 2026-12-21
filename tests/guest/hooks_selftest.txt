@@ -1,0 +1,7 @@
+xd-hooks 1
+# Hook manifest of the xdlower self-test (scripts/port_guest.py selftest);
+# the format is described in port/tools/xdlower/xdlower.cpp ("hook manifest").
+wrap      hook_target                                       sel_wrap
+wrap      lower_cases3::scale_static                        sel_static
+redirect  lower_cases3::redirect_caller -> hook_source      sel_redirect
+export    lower_cases3::hidden_state                        sel_export

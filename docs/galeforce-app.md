@@ -43,6 +43,87 @@ without asking for the disc again. The log is `Logs/setup.log`.
 disc image. `--disc PATH` starts setup from the command line, which is also used
 for screenshots and automation.
 
+## Native (preview) backend
+
+The launcher can also start the native source port (`feat/native-port`,
+[`native-port.md`](native-port.md)). This is a development preview: it isn't in
+releases, and nothing here says the port boots, plays or matches the recomp.
+
+- **When it appears.** **Display > Game engine** offers *Recomp* (the default)
+  and *Native (preview)* only when `xd-native` and its renderer library
+  (`libxdrender.so`, `libxdrender.dylib` or `xdrender.dll`) are in the same
+  folder. The launcher looks, in order, at a path given with `--native PATH`, at
+  its own folder, and then at the development build under the working directory
+  (`build/port/guest`, or `build/port/guest-win` on Windows). `./xd settings` runs
+  from the checkout, so a local port build is found without flags
+  ([`find_native`](../frontend/game_setup.hpp)). If the port is missing, a saved
+  *Native* choice falls back to the recomp and the saved choice is kept.
+- **Settings.** `[Launcher] Backend = Recomp|Native` and `NativeMsaa = 1|2|4|8`
+  in `xd-settings.ini`. These options are shared with the recomp: frame rate
+  (`fps60`), screen shape (`widescreen`), fullscreen, resolution (`internal_scale`,
+  N × 640×480) and texture filtering (`anisotropy`; *Game default* keeps the
+  port's own value). Anti-aliasing applies only to the native port. The Dolphin
+  renderer, vsync, title-bar FPS, volume, game speed, replacement textures, the
+  controller pages and recovery snapshots apply only to the recomp, so they are
+  greyed out while *Native* is selected.
+- **Play.** The launcher writes `native.ini` (see
+  [`native_ini`](../frontend/settings.hpp)) into the profile's `native` folder
+  (development: `build/user/native/`; packaged Mac app:
+  `~/Library/Application Support/Pokemon XD Recomp/native/`). It then starts
+  `xd-native --config <that file> --user <that folder>` and logs to
+  `Logs/native.log`. Disc and card paths in the file are absolute. The port keeps
+  its own raw memory card (`native/MemoryCardA.USA.raw`) and controller
+  profiles. Card backups don't cover that card yet. This path never writes Dolphin
+  configuration.
+- **Starting the port.** [`launch.hpp`](../frontend/launch.hpp) holds the Play
+  path (`xd::start_native`) and the process code: `posix_spawn` and `waitpid` on
+  Linux and macOS, `CreateProcessW` and the process handle on Windows (stdout and
+  stderr appended to the log, no console window, exit polled without blocking).
+
+### Windows launcher (native only)
+
+Windows has no recomp (ModernGekko has no Windows path here), so the Windows
+launcher is built with `XD_NATIVE_ONLY`: it offers only *Native (preview)*, never
+loads ModernGekko, and doesn't prepare a disc. Extract the disc to
+`extracted/GXXE01` (or pass `--game DIR`) and build the port into
+`build/port/guest-win` (`xd-native.exe`, `xdrender.dll` and the DLLs beside it).
+If either is missing, the footer says so and Play explains what to do.
+
+```bat
+scripts\build-launcher-win.cmd test
+build\launcher-win\Galeforce.exe --user-dir build\user
+```
+
+The script runs Visual Studio's `vcvars64.bat` (VS 2026 Community by default;
+set `VCVARS` to use another), then CMake and Ninja on
+[`frontend/launcher`](../frontend/launcher/CMakeLists.txt) into
+`build/launcher-win`, and `test` runs the launcher unit tests (`game_setup`,
+`saves`, `process`) with CTest. That project fetches the SDL3 (3.4.4) and Dear
+ImGui (1.92.2b) commits pinned by ModernGekko's Dolphin vendor tree, as GitHub
+archives checked by SHA-256, and links SDL statically: `Galeforce.exe` is one file
+plus `Sys/Resources` (the Karla font and its notice). Run it from the checkout so
+the development port build and `extracted/GXXE01` are found. Its manifest selects
+the UTF-8 code page and per-monitor DPI awareness. It is a GUI program: output
+goes to a redirected stream or the console it was started from, and otherwise a
+fatal error opens a message box. `main.cpp` with `XD_NATIVE_ONLY` also compiles
+on Linux (checked with `g++ -fsyntax-only`); configuring this CMake project on
+Linux or macOS is untested.
+
+`native_launch_check` starts the port through the same Play path, headless
+(`XD_HEADLESS=1`), for a fixed number of frames, and checks the exit status and
+the port's `options:` lines in `Logs/native.log`. Use a scratch profile, never
+`build/user`:
+
+```bat
+build\launcher-win\native_launch_check.exe build\launcher-win\check-profile extracted\GXXE01 300
+```
+
+Measured on Windows 11 (December 2026): the check exited 0 in about 6 seconds
+after 300 frames, with the renderer reporting 298 headless frames, and the
+launcher rendered its Display and Performance pages offscreen (`--screenshot`).
+Clicking Play in the window, a windowed (not headless) port started from the
+launcher, controllers, fullscreen and gameplay from it are unverified.
+
 ## No platform SDK needed
 
 The module needs very little from the C library: the generated code calls `fma`,

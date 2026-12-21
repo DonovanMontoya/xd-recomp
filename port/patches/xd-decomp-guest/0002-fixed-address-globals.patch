@@ -1,0 +1,14 @@
+diff --git a/include/dolphin/types.h b/include/dolphin/types.h
+index 7696082..5001595 100644
+--- a/include/dolphin/types.h
++++ b/include/dolphin/types.h
+@@ -37,6 +37,9 @@ typedef int BOOL;
+ 
+ #if defined(__MWERKS__)
+ #define AT_ADDRESS(addr) : (addr)
++#elif defined(XD_GUEST_MODEL)
++// xdlower resolves globals in this section to the fixed guest address.
++#define AT_ADDRESS(addr) __attribute__((section(".xd_fixed." #addr)))
+ #elif defined(__GNUC__)
+ //#define AT_ADDRESS(addr) __attribute__((address((addr))))
+ #define AT_ADDRESS(addr)  // was removed in GCC. define in linker script instead.

@@ -85,6 +85,14 @@ static const u64 s_chunk_hashes[] = {
   Job unbundled;unbundled.start(Layout{root/"nothing",root/"profile2"},root/"usa.iso");
   for(int i=0;i<500 && unbundled.status().running;i++)std::this_thread::sleep_for(std::chrono::milliseconds(10));
   assert(unbundled.status().failed && unbundled.status().error.find("setup tools")!=std::string::npos);
+  // The native port is offered only with its renderer library beside it.
+  auto port=root/"port";fs::create_directories(port);
+  {std::ofstream f(port/NativeName);f<<"x";}
+  assert(find_native(port/NativeName,{}).empty());
+  {std::ofstream f(port/NativeRenderer);f<<"x";}
+  assert(find_native(port/NativeName,{})==fs::absolute(port/NativeName));
+  assert(find_native({},port)==fs::absolute(port/NativeName));
+  assert(find_native(root/"missing"/NativeName,port).empty());
   fs::remove_all(root);
-  std::cout<<"Disc checks, SHA-1, module tables, readiness and setup failures verified.\n";
+  std::cout<<"Disc checks, SHA-1, module tables, readiness, setup failures and native lookup verified.\n";
 }

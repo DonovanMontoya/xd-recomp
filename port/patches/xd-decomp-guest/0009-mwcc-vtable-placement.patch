@@ -1,0 +1,39 @@
+diff --git a/include/game/pxdvs/app/floor/floorManagerLayout.hpp b/include/game/pxdvs/app/floor/floorManagerLayout.hpp
+index c8d6a10..b9c0a79 100644
+--- a/include/game/pxdvs/app/floor/floorManagerLayout.hpp
++++ b/include/game/pxdvs/app/floor/floorManagerLayout.hpp
+@@ -31,11 +31,21 @@ struct FloorScriptLayout {
+     u32 mapping;
+     u8 reserved940[0x80];
+ };
++#ifdef XD_GUEST_MODEL
++/* FloorModuleList is polymorphic: Clang places its vtable pointer first, where
++   MWCC places it after the members. */
++struct FloorModuleListLayout {
++    struct FloorModuleVirtualTable { void *reserved[2]; void (*destroy)(FloorModuleListLayout *, s16); } *vtable;
++    u8 reserved4[0x10];
++    u32 pushStateSize;
++};
++#else
+ struct FloorModuleListLayout {
+     u8 reserved0[0x10];
+     u32 pushStateSize;
+     struct FloorModuleVirtualTable { void *reserved[2]; void (*destroy)(FloorModuleListLayout *, s16); } *vtable;
+ };
++#endif
+ struct FloorManagerLayout {
+     FloorModuleListLayout *modules;
+     FloorStackListLayout *stackList;
+@@ -72,7 +82,12 @@ FLOOR_OFFSET(FloorStackLayout, popFlag, 0x11);
+ FLOOR_OFFSET(FloorStackListLayout, current, 4);
+ FLOOR_OFFSET(FloorStackListLayout, capacity, 8);
+ FLOOR_OFFSET(FloorScriptLayout, mapping, 0x93c);
++#ifdef XD_GUEST_MODEL
++FLOOR_OFFSET(FloorModuleListLayout, vtable, 0);
++FLOOR_OFFSET(FloorModuleListLayout, pushStateSize, 0x14);
++#else
+ FLOOR_OFFSET(FloorModuleListLayout, vtable, 0x14);
++#endif
+ FLOOR_OFFSET(FloorManagerLayout, task, 8);
+ FLOOR_OFFSET(FloorManagerLayout, nextTask, 0xc);
+ FLOOR_OFFSET(FloorManagerLayout, nextFloorID, 0x10);

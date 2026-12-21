@@ -1,7 +1,15 @@
+// XD_NATIVE_ONLY builds the launcher for the native source port preview alone,
+// without the recomp (which needs ModernGekko). Windows builds are native-only.
+#if defined(_WIN32) && !defined(XD_NATIVE_ONLY)
+#define XD_NATIVE_ONLY 1
+#endif
 #include "settings.hpp"
 #include "saves.hpp"
 #include "game_setup.hpp"
+#include "launch.hpp"
+#ifndef XD_NATIVE_ONLY
 #include "frontend_config.hpp"
+#endif
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -13,18 +21,25 @@
 #include <fstream>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <iostream>
 #include <mutex>
+#ifndef _WIN32
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char** environ;
+#endif
 namespace fs=std::filesystem;
-struct Paths {fs::path runner,game,module,user,resources,disc,screenshot,control,recovery;int screenshot_scale=1, screenshot_page=0, width=1000, height=760;bool pointer_test=false;};
+struct Paths {fs::path runner,game,module,user,resources,disc,screenshot,control,recovery,native;int screenshot_scale=1, screenshot_page=0, width=1000, height=760;bool pointer_test=false;};
 static void open_folder(const fs::path& p) {
   fs::create_directories(p);
+#ifdef _WIN32
+  std::string url="file:///"+fs::absolute(p).generic_string(); SDL_OpenURL(url.c_str());
+#else
   std::string url="file://"+p.string(); SDL_OpenURL(url.c_str());
+#endif
 }
+#ifndef XD_NATIVE_ONLY
 static pid_t play(const Paths& p,const xd::Settings& s) {
   std::vector<std::string> args={p.runner.string(),"--game",p.game.string(),"--module",p.module.string(),"--user-dir",p.user.string(),"--graphics",s.backend,"--no-mods","--title","Pokemon XD"};
 #ifdef __APPLE__
@@ -54,6 +69,19 @@ static pid_t play(const Paths& p,const xd::Settings& s) {
   posix_spawn_file_actions_destroy(&actions);
   if(result) throw std::runtime_error("Could not start the game: "+std::string(std::strerror(result)));
   return pid;
+}
+#endif
+// Native source port preview: xd::start_native (launch.hpp) writes native.ini
+// into the profile's "native" folder and starts the port, logging to
+// Logs/native.log. Development profile: build/user/native; packaged Mac app:
+// its Application Support folder.
+static xd::Child play_native(const Paths& p,const xd::Settings& s) {
+#ifdef XD_NATIVE_ONLY
+  if(p.native.empty())throw std::runtime_error(std::string("The native port wasn't found. Build ")+xd::setup::NativeName+" and "+
+                                               xd::setup::NativeRenderer+" into "+xd::setup::NativeDevDir+", or pass --native.");
+  if(!fs::is_regular_file(p.game/"sys/main.dol"))throw std::runtime_error("Extract your Pokémon XD (USA) disc to "+p.game.string()+" first.");
+#endif
+  return xd::start_native(p.native,p.user,s,p.game);
 }
 static std::vector<std::string> fields(const std::string& line) {
   std::vector<std::string> out;std::size_t start=0;
@@ -193,11 +221,28 @@ static void theme() {
   c[ImGuiCol_TableHeaderBg]=v(Wash);c[ImGuiCol_TableRowBgAlt]=v(IM_COL32(247,248,251,255));
   c[ImGuiCol_TableBorderLight]=v(Line);c[ImGuiCol_TableBorderStrong]=v(Line);
 }
+#ifdef _WIN32
+// The Windows launcher is a GUI program. Output goes where it is redirected, or
+// else into the console it was started from; with neither, a fatal error shows
+// in a message box.
+static bool errors_visible=false;
+#endif
 int main(int argc,char** argv) try {
+#ifdef _WIN32
+  {
+    auto redirected=[](DWORD which){DWORD type=GetFileType(GetStdHandle(which));return type==FILE_TYPE_DISK || type==FILE_TYPE_PIPE;};
+    const bool out=redirected(STD_OUTPUT_HANDLE),err=redirected(STD_ERROR_HANDLE);
+    errors_visible=err;
+    if((!out || !err) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+      if(!out)std::freopen("CONOUT$","w",stdout);
+      if(!err)errors_visible=std::freopen("CONOUT$","w",stderr)!=nullptr;
+    }
+  }
+#endif
   Paths p;
   for(int i=1;i<argc;i++) {
     std::string key=argv[i];
-    if(key=="--version"){std::cout<<"XD Settings "<<xd::SettingsVersion<<"\n";return 0;}
+    if(key=="--version"){std::cout<<"XD Settings "<<xd::SettingsVersion<<"\n";std::cout.flush();return 0;}
     if(key=="--pointer-test"){p.pointer_test=true;continue;}
     if(i+1>=argc) throw std::runtime_error("Missing value for "+key);
     fs::path value=argv[++i];
@@ -205,6 +250,7 @@ int main(int argc,char** argv) try {
     else if(key=="--module")p.module=value;else if(key=="--user-dir")p.user=value;
     else if(key=="--resources")p.resources=value;else if(key=="--disc")p.disc=value;
     else if(key=="--screenshot")p.screenshot=value;
+    else if(key=="--native")p.native=value;
     else if(key=="--screenshot-page")p.screenshot_page=std::stoi(value.string());
     else if(key=="--width")p.width=std::stoi(value.string());
     else if(key=="--height")p.height=std::stoi(value.string());
@@ -217,12 +263,20 @@ int main(int argc,char** argv) try {
   if(p.screenshot_scale<1 || p.screenshot_scale>3 || (p.screenshot_scale!=1 && p.screenshot.empty()))
     throw std::runtime_error("--screenshot-scale requires --screenshot and a scale from 1 to 3.");
   if(p.user.empty())throw std::runtime_error("A dedicated --user-dir is required.");
+#ifdef XD_NATIVE_ONLY
+  // No recomp: the native port reads the extracted disc (default extracted/GXXE01
+  // under the working directory, as the port itself assumes). Play checks for it.
+  xd::setup::Layout layout{{},p.user};
+  const bool managed=false;
+  p.game=fs::absolute(p.game.empty()?fs::path("extracted")/xd::setup::GameId:p.game);
+#else
   // Packaged builds prepare the game in the profile; development builds pass it in.
   xd::setup::Layout layout{p.resources,p.user};
   const bool managed=layout.bundled();
   if(managed){if(p.game.empty())p.game=layout.game();if(p.module.empty())p.module=layout.module();}
   for(const auto& path:managed?std::vector<fs::path>{p.runner}:std::vector<fs::path>{p.runner,p.game/"sys/main.dol",p.module})
     if(!fs::is_regular_file(path))throw std::runtime_error("Missing game component: "+path.string());
+#endif
   bool ready=!managed || (p.game==layout.game() && p.module==layout.module() ? layout.ready() : fs::is_regular_file(p.module));
   xd::setup::Job job;std::mutex picked_mutex;std::string picked;
   // After an update changes the recompiler, rebuild from the files already extracted.
@@ -236,6 +290,18 @@ int main(int argc,char** argv) try {
 #endif
   if(settings.backend!=backends[0] && settings.backend!=backends[1])settings.backend=backends[0];
   if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))throw std::runtime_error(SDL_GetError());
+  // "Native (preview)" appears only when the port is found; a saved choice of it
+  // falls back to the recomp otherwise, without changing the saved value.
+  {const char* base=SDL_GetBasePath();p.native=xd::setup::find_native(p.native,base?fs::path(base):fs::path{});}
+#ifdef XD_NATIVE_ONLY
+  // Only the native port is offered, so there is no engine choice; Play explains
+  // what is missing. Native-only rows (anti-aliasing) always show.
+  const bool native_available=true;
+  auto native=[&]{return true;};
+#else
+  const bool native_available=!p.native.empty();
+  auto native=[&]{return native_available && settings.backend_kind==1;};
+#endif
   float dpi=SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());if(dpi<1)dpi=1;ui::dpi=dpi;
   auto* window=SDL_CreateWindow("Galeforce | Pokémon XD",static_cast<int>(p.width*dpi),static_cast<int>(p.height*dpi),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if(!window)throw std::runtime_error(SDL_GetError());
@@ -263,11 +329,21 @@ int main(int argc,char** argv) try {
   IMGUI_CHECKVERSION();ImGui::CreateContext();
   auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
   ImGui::StyleColorsLight();theme();
+#ifdef XD_NATIVE_ONLY
+  // The font sits beside the launcher (copied by frontend/launcher/CMakeLists.txt).
+  const char* base_path=SDL_GetBasePath();const fs::path launcher_dir=base_path?fs::path(base_path):fs::path{};
+  for(const auto& font:{launcher_dir/"Sys/Resources/XD_Settings.ttf"})
+#else
   for(const auto& font:{p.runner.parent_path()/"Sys/Resources/XD_Settings.ttf",p.runner.parent_path().parent_path()/"Resources/Sys/Resources/XD_Settings.ttf"})
-    if(fs::is_regular_file(font)){io.Fonts->AddFontFromFileTTF(font.c_str(),16.0f);break;}
+#endif
+    if(fs::is_regular_file(font)){io.Fonts->AddFontFromFileTTF(font.string().c_str(),16.0f);break;}
   ImGui::GetStyle().FontSizeBase=16.0f;ImGui::GetStyle().ScaleAllSizes(dpi);ImGui::GetStyle().FontScaleDpi=dpi;
   ImGui_ImplSDL3_InitForSDLRenderer(window,renderer);ImGui_ImplSDLRenderer3_Init(renderer);
-  bool quit=false,dirty=false;pid_t child=0;int frames=0;std::string status="Settings save automatically and apply the next time the game starts.";
+  bool quit=false,dirty=false;xd::Child child{};int frames=0;std::string status="Settings save automatically and apply the next time the game starts.";
+#ifdef XD_NATIVE_ONLY
+  if(p.native.empty())status=std::string("The native port wasn't found. Build it into ")+xd::setup::NativeDevDir+" to play.";
+  else if(!fs::is_regular_file(p.game/"sys/main.dol"))status="Extract your Pokémon XD (USA) disc to "+p.game.string()+" to play.";
+#endif
   std::vector<std::pair<std::string,std::string>> controllers;
   std::vector<SDL_Gamepad*> opened_gamepads;int capture_binding=-1;
   p.control=p.user/"Control"/xd::stamp();
@@ -301,7 +377,18 @@ int main(int argc,char** argv) try {
     if(!settings.auto_controls)return;
     refresh();xd::write_automatic_controls(p.user,controllers.empty()?"":controllers.front().second,settings.option("DeadZone"));load_bindings();
   };
-  auto launch=[&] {active_slot=settings.option("SaveSlot");prepare_controls();child=play(p,settings);last_backup=last_recovery=SDL_GetTicks();};
+  // Card backups and recovery snapshots belong to the recomp; the native port keeps its own card.
+  bool launched_native=false;
+  auto launch=[&] {
+    active_slot=settings.option("SaveSlot");
+    if(native()){child=play_native(p,settings);launched_native=true;}
+#ifdef XD_NATIVE_ONLY
+    else{(void)prepare_controls;throw std::runtime_error("This launcher starts only the native port.");}
+#else
+    else{launched_native=false;prepare_controls();child=play(p,settings);}
+#endif
+    last_backup=last_recovery=SDL_GetTicks();
+  };
   auto use_custom_controls=[&] {
     settings.auto_controls=false;xd::Ini own(p.user/"xd-settings.ini");own.set("Launcher","Controls","Custom");own.save();
   };
@@ -355,10 +442,10 @@ int main(int argc,char** argv) try {
       if(!disc.empty() && !setup.running && !child){ready=false;job.start(layout,disc);setup=job.status();}
       if(setup.done && !ready){ready=true;page=0;status="Your game is ready. Choose Play when you're set.";}
     }
-    if(child) {int code=0;pid_t ended=waitpid(child,&code,WNOHANG);if(ended==child) {
-      if(settings.option("BackupMinutes")>0)try{xd::backup_card(p.user,active_slot);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
-      child=0;status=WIFEXITED(code)&&WEXITSTATUS(code)==0?"Game closed. Ready to play again.":"The game stopped unexpectedly. Open the log folder for details.";}}
-    if(child)try {
+    if(bool success=false;child && xd::child_ended(child,success)) {
+      if(!launched_native && settings.option("BackupMinutes")>0)try{xd::backup_card(p.user,active_slot);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
+      child={};status=success?"Game closed. Ready to play again.":"The game stopped unexpectedly. Open the log folder for details.";}
+    if(child && !launched_native)try {
       auto now=SDL_GetTicks();auto interval=settings.option("BackupMinutes");
       if(interval>0 && now-last_backup>=static_cast<Uint64>(interval)*60000){xd::backup_card(p.user,active_slot,true);last_backup=now;}
       auto recovery_minutes=settings.option("RecoveryMinutes");
@@ -403,8 +490,8 @@ int main(int argc,char** argv) try {
              :child?"Playing Pokémon XD: Gale of Darkness":"Pokémon XD: Gale of Darkness (USA)",14,ui::BandMuted,false);
     if(ready) {
       const ImVec2 play_size(136*dpi,44*dpi);float x=origin.x+area.x-pad-play_size.x;
-      if(child) {
-        // Recovery snapshots are only available while the game runs.
+      if(child && !launched_native) {
+        // Recovery snapshots are only available while the recompiled game runs.
         const char* label="Recovery snapshot";float width=ImGui::CalcTextSize(label).x+28*dpi;
         ImGui::SetCursorScreenPos(ImVec2(x-width-12*dpi,origin.y+(band-play_size.y)/2));
         ImGui::PushStyleColor(ImGuiCol_Border,ui::v(ui::BandMuted));
@@ -562,20 +649,33 @@ int main(int argc,char** argv) try {
     };
     if(page==0) {
       ui::title("Display");ui::section("display");
-#ifdef __APPLE__
-      ui::row("Renderer","Metal is recommended on Mac.");
+#ifndef XD_NATIVE_ONLY
+      if(native_available) {
+        const char* kinds[]={"Recomp","Native (preview)"};
+        choice("Game engine",settings.backend_kind==1?"Runs the native source port, an early preview: it may not boot or play correctly. It keeps its own memory card, and enhancements, cheats and Companion don't apply yet.":"The recompiled game. Recommended.",settings.backend_kind,kinds,2);
+      }
 #else
-      ui::row("Renderer","Vulkan is recommended with a hardware graphics driver.");
+      ui::row("Game engine","Native source port, an early preview: it may not boot or play correctly. It keeps its own memory card, and enhancements, cheats and Companion don't apply yet.");
+      ui::text("Native (preview)",16,ui::Ink,false);
+#endif
+      ImGui::BeginDisabled(native());
+#ifdef __APPLE__
+      ui::row("Renderer",native()?"Recomp only.":"Metal is recommended on Mac.");
+#else
+      ui::row("Renderer",native()?"Recomp only.":"Vulkan is recommended with a hardware graphics driver.");
 #endif
       if(ui::open_combo("##renderer",settings.backend=="OGL"?"OpenGL":settings.backend.c_str())) {
         for(auto* backend:backends)if(ImGui::Selectable(std::string(backend)=="OGL"?"OpenGL":backend,settings.backend==backend)){settings.backend=backend;dirty=true;}
         ImGui::EndCombo();
       }
+      ImGui::EndDisabled();
       const char* aspects[]={"Original 4:3","Widescreen 16:9"};int aspect=settings.widescreen?1:0;
       choice("Screen shape",settings.widescreen?"Widens the camera and keeps the interface in proportion. Preview: some scenes still need checking.":"The game's original camera and proportions.",aspect,aspects,2);
       settings.widescreen=aspect==1;
       const char* scales[]={"Original (640 x 528)","2x (1280 x 1056)","3x (1920 x 1584)","4x (2560 x 2112)","5x (3200 x 2640)","6x (3840 x 3168)"};
-      int scale=settings.scale-1;choice("Resolution","Sharper 3D graphics. Higher settings need a faster GPU.",scale,scales,6);settings.scale=scale+1;
+      // The native port renders at N x 640 x 480 for the same choice.
+      const char* native_scales[]={"Original (640 x 480)","2x (1280 x 960)","3x (1920 x 1440)","4x (2560 x 1920)","5x (3200 x 2400)","6x (3840 x 2880)"};
+      int scale=settings.scale-1;choice("Resolution","Sharper 3D graphics. Higher settings need a faster GPU.",scale,native()?native_scales:scales,6);settings.scale=scale+1;
       flag("Start in fullscreen",nullptr,settings.fullscreen);
       auto toggle_min=ImGui::GetItemRectMin(),toggle_max=ImGui::GetItemRectMax();
       pointer_toggle={(toggle_min.x+toggle_max.x)/2,(toggle_min.y+toggle_max.y)/2};
@@ -590,18 +690,32 @@ int main(int argc,char** argv) try {
       choice("Frame rate",settings.framerate?"Uses XD's own 60 Hz mode. Some effects and scenes may run with timing issues.":"Keeps the game's original frame rate, including its 60 FPS scenes.",settings.framerate,rates,2);
       const char* filters[]={"Game default","1x","2x","4x","8x","16x"};int filter=settings.anisotropy+1;
       choice("Texture filtering","Keeps distant and angled surfaces clear.",filter,filters,6);settings.anisotropy=filter-1;
-      flag("Vertical sync","Prevents screen tearing. Turn it off to compare performance.",settings.vsync);
-      flag("Show frame rate and game speed in the title bar","100% speed means normal game time. Lower values slow motion, audio, and input response.",settings.fps);
+      if(native_available) {
+        // Native only: multisample anti-aliasing (1, 2, 4 or 8 samples).
+        const char* samples[]={"Off","2x","4x","8x"};int level=settings.msaa>=8?3:settings.msaa>=4?2:settings.msaa>=2?1:0;
+        ImGui::BeginDisabled(!native());
+        choice("Anti-aliasing (MSAA)",native()?"Smooths jagged edges. Higher settings need a faster GPU.":"Native (preview) only.",level,samples,4);
+        settings.msaa=1<<level;
+        ImGui::EndDisabled();
+      }
+      ImGui::BeginDisabled(native());
+      flag("Vertical sync",native()?"Recomp only.":"Prevents screen tearing. Turn it off to compare performance.",settings.vsync);
+      flag("Show frame rate and game speed in the title bar",native()?"Recomp only.":"100% speed means normal game time. Lower values slow motion, audio, and input response.",settings.fps);
+      ImGui::EndDisabled();
     }
     if(page==2) {
       ui::title("Audio");ui::section("audio");
-      slider("Volume","All game sound.",settings.volume,0,100,"%d%%");
+      ImGui::BeginDisabled(native());slider("Volume",native()?"Recomp only.":"All game sound.",settings.volume,0,100,"%d%%");ImGui::EndDisabled();
       slider("Music",nullptr,settings.option("Music"),0,100,"%d%%");
       slider("Sound effects",nullptr,settings.option("Effects"),0,100,"%d%%");
       slider("Pokémon cries","Preview.",settings.option("Cries"),0,100,"%d%%");
     }
     if(page==3) {
-      ui::title("Controls");ui::section("automatic");
+      ui::title("Controls");
+      // The native port reads its own controller profiles in its profile folder.
+      if(native())ui::hint("These controls apply to Recomp. Native (preview) uses its own keyboard and gamepad setup.");
+      ImGui::BeginDisabled(native());
+      ui::section("automatic");
       ui::row("Set up controls automatically",settings.auto_controls?"Each time you play, the keyboard and the first connected gamepad both control player 1.":"Your custom controller profile is used as saved.");
       if(bool automatic=settings.auto_controls;ui::toggle("##automatic",automatic)){settings.auto_controls=automatic;if(automatic)backup_pad();dirty=true;}
       ui::group("Keyboard");ImGui::Dummy(ImVec2(0,2*dpi));
@@ -632,7 +746,11 @@ int main(int argc,char** argv) try {
       ImGui::BeginDisabled(controller.empty());
       if(ui::button("Use gamepad"))try {
         backup_pad();
+#ifdef XD_NATIVE_ONLY
+        throw std::runtime_error("Gamepad profiles apply to the recomp only.");
+#else
         std::string error;if(!moderngekko::frontend::GenerateControllerConfig(p.user,controller,&error))throw std::runtime_error(error);
+#endif
         load_bindings();use_custom_controls();
         status="Gamepad profile saved. Your previous bindings were backed up.";
       }catch(const std::exception& e){status=e.what();}
@@ -679,6 +797,7 @@ int main(int argc,char** argv) try {
           ImGui::PopID();
         }
       }
+      ui::end_rows();ImGui::EndDisabled();
     }
     if(page==4) {
       ui::title("Game");ui::section("pace");
@@ -695,10 +814,12 @@ int main(int argc,char** argv) try {
       choice("Purification speed","Applies to battles, walking, Call, scents and the Purify Chamber. You still finish at the Relic Stone.",settings.option("PurifySpeed"),purify_speeds,4);
       option_toggle("HM moves can be forgotten","HmForget","Lifts the HM block when learning moves and at the Move Deleter.");
       ui::section("speed","Speed and textures");
+      ImGui::BeginDisabled(native());
       const char* speeds[]={"Normal","1.5x","2x"};
-      choice("Game speed","Fast-forwards the whole game, sound included. It doesn't raise the frame rate.",settings.speed,speeds,3);
-      flag("Replacement textures","Needs a compatible texture pack in the texture folder. No pack is included.",settings.textures);
+      choice("Game speed",native()?"Recomp only.":"Fast-forwards the whole game, sound included. It doesn't raise the frame rate.",settings.speed,speeds,3);
+      flag("Replacement textures",native()?"Recomp only.":"Needs a compatible texture pack in the texture folder. No pack is included.",settings.textures);
       ui::row("Texture folder");if(ui::button("Open folder"))open_folder(p.user/"Load/Textures/GXXE01");
+      ImGui::EndDisabled();
     }
     if(page==5) {
       ui::title("Camera");ui::section("camera");
@@ -737,8 +858,8 @@ int main(int argc,char** argv) try {
       slider("Take snapshots","Saves the running game's memory separately. Snapshots only work with this build and don't undo saves already on the memory card. Saving in game is still recommended.",settings.option("RecoveryMinutes"),0,30,minutes("RecoveryMinutes"));
       auto recovery=p.user/"Recovery"/("slot-"+std::to_string(settings.option("SaveSlot")+1)+".sav");
       const bool have_snapshot=fs::is_regular_file(recovery);
-      ui::row("Start from a snapshot",have_snapshot?"Starts this slot from its latest snapshot. Memory-card saves are unchanged.":"This slot has no snapshot yet.");
-      ImGui::BeginDisabled(!have_snapshot);if(ui::button("Launch snapshot"))try{
+      ui::row("Start from a snapshot",native()?"Recomp only.":have_snapshot?"Starts this slot from its latest snapshot. Memory-card saves are unchanged.":"This slot has no snapshot yet.");
+      ImGui::BeginDisabled(!have_snapshot || native());if(ui::button("Launch snapshot"))try{
         settings.save(p.user);dirty=false;p.recovery=recovery;launch();p.recovery.clear();status="Snapshot launched. Memory-card saves are unchanged.";
       }catch(const std::exception& e){p.recovery.clear();status=e.what();}ImGui::EndDisabled();
       ui::section("files");ui::row("Save files");if(ui::button("Open folder"))open_folder(p.user);
@@ -855,7 +976,11 @@ int main(int argc,char** argv) try {
     if(page==10 && managed) {
       ui::title("Game files");ui::section("files");
       std::string where=layout.root().string();
+#ifdef _WIN32
+      if(const char* home=std::getenv("USERPROFILE");home && *home && where.starts_with(home))where="%USERPROFILE%"+where.substr(std::strlen(home));
+#else
       if(const char* home=std::getenv("HOME");home && *home && where.starts_with(home))where="~"+where.substr(std::strlen(home));
+#endif
       ui::row("Pokémon XD: Gale of Darkness (USA)",("Prepared in "+where).c_str());
       if(ui::button("Open folder"))open_folder(layout.root());
       ui::row("Rebuild native code","Translates and builds the game again from your extracted disc. Saves and settings stay as they are.");
@@ -890,7 +1015,7 @@ int main(int argc,char** argv) try {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(),renderer);
     if(!p.screenshot.empty() && frames==(p.pointer_test?10:5)) {
       auto* pixels=SDL_RenderReadPixels(renderer,nullptr);
-      if(!pixels || !SDL_SaveBMP(pixels,p.screenshot.c_str()))throw std::runtime_error(SDL_GetError());
+      if(!pixels || !SDL_SaveBMP(pixels,p.screenshot.string().c_str()))throw std::runtime_error(SDL_GetError());
       SDL_DestroySurface(pixels);quit=true;
     }
     if(capture)SDL_SetRenderTarget(renderer,nullptr);
@@ -900,4 +1025,10 @@ int main(int argc,char** argv) try {
     throw std::runtime_error("Pointer test failed: the fullscreen switch did not register and save.");
   if(dirty)try{settings.save(p.user);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
   ImGui_ImplSDLRenderer3_Shutdown();ImGui_ImplSDL3_Shutdown();ImGui::DestroyContext();SDL_DestroyTexture(capture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);SDL_Quit();return 0;
-}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}catch(const std::exception& e){
+  std::cerr<<e.what()<<'\n';
+#ifdef _WIN32
+  if(!errors_visible)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Galeforce",e.what(),nullptr);
+#endif
+  return 1;
+}

@@ -177,7 +177,7 @@ def main() -> int:
     if args.decomp is None:
         sys.path.insert(0, str(ROOT / "scripts"))
         import port_tree
-        args.decomp = port_tree.materialize(port_tree.TREE)
+        args.decomp = port_tree.materialize(*reversed(port_tree.SERIES["host"]))
     decomp, out = args.decomp.resolve(), args.out.resolve()
     if not (decomp / "configure.py").exists():
         print(f"decomp not found at {decomp}; run: git submodule update --init --checkout lib/xd-decomp", file=sys.stderr)
@@ -198,7 +198,7 @@ def main() -> int:
     for lib in config.libs:
         src_dir = decomp / lib.get("src_dir", "src")
         for obj in lib["objects"]:
-            source = src_dir / obj.name
+            source = (decomp / obj.options["src_dir"] if obj.options.get("src_dir") else src_dir) / (obj.options.get("source") or obj.name)
             if not source.exists() or source.suffix not in (".c", ".cp", ".cpp", ".cc"):
                 continue
             if args.only and not re.search(args.only, obj.name):

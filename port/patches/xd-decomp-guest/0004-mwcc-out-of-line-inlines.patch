@@ -1,0 +1,137 @@
+diff --git a/extern/musyx/src/musyx/runtime/seq.c b/extern/musyx/src/musyx/runtime/seq.c
+index e86b7a4..89e9af7 100644
+--- a/extern/musyx/src/musyx/runtime/seq.c
++++ b/extern/musyx/src/musyx/runtime/seq.c
+@@ -592,7 +592,12 @@ static void SetTickDelta(SEQ_SECTION *section, u32 deltaTime) {
+   tickDelta *= section->speed * (1.f / 256.f);
+ 
+   section->tickDelta[section->timeIndex].low = fmodf(tickDelta * 65536.f, 65536.f);
++#ifdef XD_GUEST_MODEL
++  /* floorf is undeclared here; retail MWCC computed (float)floor(x). */
++  section->tickDelta[section->timeIndex].high = (float)floor(tickDelta);
++#else
+   section->tickDelta[section->timeIndex].high = floorf(tickDelta);
++#endif
+ #else
+   u32 tickDelta; // r31
+ 
+diff --git a/src/game/maximum/GSAPI/baselib/jobj.cpp b/src/game/maximum/GSAPI/baselib/jobj.cpp
+index dcb33b6..c554db8 100644
+--- a/src/game/maximum/GSAPI/baselib/jobj.cpp
++++ b/src/game/maximum/GSAPI/baselib/jobj.cpp
+@@ -580,6 +580,10 @@ static inline HSD_JObj* jobj_get_effector_checked(HSD_JObj* eff)
+ }
+ 
+ 
++#ifdef XD_GUEST_MODEL
++/* C unit: extern makes this inline definition external, like MWCC's weak copy. */
++__attribute__((used)) extern
++#endif
+ inline void HSD_JObjSetFlags(HSD_JObj* jobj, u32 flags)
+ {
+     if (jobj != NULL) {
+@@ -589,6 +593,10 @@ inline void HSD_JObjSetFlags(HSD_JObj* jobj, u32 flags)
+         jobj->flags |= flags;
+     }
+ }
++#ifdef XD_GUEST_MODEL
++/* C unit: extern makes this inline definition external, like MWCC's weak copy. */
++__attribute__((used)) extern
++#endif
+ inline void HSD_JObjClearFlags(HSD_JObj* jobj, u32 arg1)
+ {
+     if (jobj != NULL) {
+@@ -1555,6 +1563,10 @@ static void HSD_JObjWalkTree0(HSD_JObj* jobj, HSD_JObjWalkTreeCallback cb,
+ 
+ 
+ 
++#ifdef XD_GUEST_MODEL
++/* C unit: extern makes this inline definition external, like MWCC's weak copy. */
++__attribute__((used)) extern
++#endif
+ inline void HSD_JObjAddAnim(HSD_JObj* jobj, HSD_AnimJoint* an_joint,
+                      HSD_MatAnimJoint* mat_joint, HSD_ShapeAnimJoint* sh_joint)
+ {
+diff --git a/src/game/pxdvs/GSAPI/GSScript/chank.cpp b/src/game/pxdvs/GSAPI/GSScript/chank.cpp
+index 7305629..ebf046c 100644
+--- a/src/game/pxdvs/GSAPI/GSScript/chank.cpp
++++ b/src/game/pxdvs/GSAPI/GSScript/chank.cpp
+@@ -36,3 +36,7 @@ ChankHeader *CChank::searchChankID(const char *id,s32 index) {
+  return 0;
+ }
+ CChank::CChank() {head=0;}
++#ifdef XD_GUEST_MODEL
++// Key function: MWCC emitted CChank's vtable and destructor as weak copies.
++CChank::~CChank() {}
++#endif
+diff --git a/src/game/pxdvs/GSAPI/GSparticle/peShape.cpp b/src/game/pxdvs/GSAPI/GSparticle/peShape.cpp
+index 18fac30..56c1845 100644
+--- a/src/game/pxdvs/GSAPI/GSparticle/peShape.cpp
++++ b/src/game/pxdvs/GSAPI/GSparticle/peShape.cpp
+@@ -223,6 +223,9 @@ void peShapeContainer::Update(f32 time) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++__attribute__((used))
++#endif
+ inline void GSgfxLayer::tunitKRegSel(u8 arg1,GSgfxTunitKReg arg2) {
+     ParticleLayerState *temp_r5_3;
+     ParticleLayerState *temp_r5_4;
+diff --git a/src/game/pxdvs/app/floor/floor.cpp b/src/game/pxdvs/app/floor/floor.cpp
+index e9e0ab6..05c0eed 100644
+--- a/src/game/pxdvs/app/floor/floor.cpp
++++ b/src/game/pxdvs/app/floor/floor.cpp
+@@ -301,6 +301,12 @@ static const char *_floorGetFieldModuleName();
+ 
+ extern "C" void __ct__17FLOOR_CHANGE_INFOFv(FLOOR_CHANGE_INFO*);
+ 
++#ifdef XD_GUEST_MODEL
++// MWCC emitted these empty constructors as weak out-of-line copies.
++GSvec::GSvec() {}
++GSmtx::GSmtx() {}
++#endif
++
+ GSmtx GSmtx::makeIdentity() {
+     GSmtx t;
+     PSMTXIdentity(t.m);
+diff --git a/src/game/pxdvs/app/floor/floorCharacterBios.cpp b/src/game/pxdvs/app/floor/floorCharacterBios.cpp
+index 497f3f7..49c07f8 100644
+--- a/src/game/pxdvs/app/floor/floorCharacterBios.cpp
++++ b/src/game/pxdvs/app/floor/floorCharacterBios.cpp
+@@ -84,5 +84,8 @@ void floorCharacterBiosInitGlobalCharacter() {
+ }
+ 
+ extern "C" {
++#ifdef XD_GUEST_MODEL
++__attribute__((used))
++#endif
+ inline void GSvecSet(GSvec *vector, f32 x, f32 y, f32 z) { vector->param1=x; vector->param2=y; vector->param3=z; }
+ }
+diff --git a/src/game/pxdvs/app/floor/floorFieldCameraEditor.cpp b/src/game/pxdvs/app/floor/floorFieldCameraEditor.cpp
+index ac8d084..c68b0ad 100644
+--- a/src/game/pxdvs/app/floor/floorFieldCameraEditor.cpp
++++ b/src/game/pxdvs/app/floor/floorFieldCameraEditor.cpp
+@@ -272,4 +272,8 @@ static void GXParam1f32(f32 value) {
+ }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" __attribute__((used)) inline void GSvecCopy(GSvec*to,const GSvec*from){to->x=from->x;to->y=from->y;to->z=from->z;}
++#else
+ extern "C" inline void GSvecCopy(GSvec*to,const GSvec*from){to->x=from->x;to->y=from->y;to->z=from->z;}
++#endif
+diff --git a/src/game/pxdvs/app/floor/floorModule.cpp b/src/game/pxdvs/app/floor/floorModule.cpp
+index ecb24a8..f2740f6 100644
+--- a/src/game/pxdvs/app/floor/floorModule.cpp
++++ b/src/game/pxdvs/app/floor/floorModule.cpp
+@@ -484,6 +484,9 @@ void ScriptTpcNode::setID(u32 v) {
+ // MWCC emits these definitions in reverse order, after the virtual table.
+ #pragma defer_codegen on
+ 
++#ifdef XD_GUEST_MODEL
++__attribute__((used))
++#endif
+ inline void GSscript::tigaVariant::setInteger(s32 v) {
+     type = 1;
+     value = v;

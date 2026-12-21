@@ -7,7 +7,8 @@ int main(){
  {std::ofstream f(card/"GXXE01.gci");f<<"original";}
  assert(xd::backup_card(root,1).empty());auto backup=xd::backup_card(root,0);assert(!backup.empty());
  {std::ofstream f(card/"GXXE01.gci");f<<"changed";}
- xd::restore_card(root,0,backup);std::ifstream f(card/"GXXE01.gci");std::string saved;f>>saved;assert(saved=="original");
+ // The stream closes before cleanup; Windows cannot remove an open file.
+ xd::restore_card(root,0,backup);{std::ifstream f(card/"GXXE01.gci");std::string saved;f>>saved;assert(saved=="original");}
  assert(xd::save_backups(root,0).size()==2);
  for(int i=0;i<12;i++)xd::backup_card(root,0);assert(xd::save_backups(root,0).size()==10);
  assert(!std::filesystem::exists(xd::Settings::card_path(root,1)/"GXXE01.gci"));

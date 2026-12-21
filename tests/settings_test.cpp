@@ -31,6 +31,23 @@ int main() {
   assert(restored.get("Settings","AspectRatio","")=="2" && restored.get("Settings","wideScreenHack","")=="False");
   assert(restored.get("Settings","HiresTextures","")=="False");
   assert(xd::Ini(root/"GameSettings/GXXE01.ini").get("Video_Settings","SafeTextureCacheColorSamples","")=="0");
+  // Backend choice and native-only MSAA persist under [Launcher]; native.ini maps shared options.
+  assert(t.backend_kind==0 && t.msaa==1);
+  {
+    auto n=xd::Settings::load(root);n.backend_kind=1;n.msaa=4;n.framerate=1;n.widescreen=true;n.fullscreen=false;n.scale=3;n.anisotropy=4;n.save(root);
+    auto m=xd::Settings::load(root);
+    assert(m.backend_kind==1 && m.msaa==4 && xd::Ini(root/"xd-settings.ini").get("Launcher","Backend","")=="Native");
+    auto ini=xd::native_ini(m,"/games/GXXE01","/profile/native/MemoryCardA.USA.raw");
+    for(auto line:{"fps60 = on\n","widescreen = on\n","fullscreen = off\n","msaa = 4\n","anisotropy = 16\n","internal_scale = 3\n",
+                   "disc = /games/GXXE01\n","card_a = /profile/native/MemoryCardA.USA.raw\n"})
+      assert(ini.find(line)!=std::string::npos);
+    m.anisotropy=-1;assert(xd::native_ini(m,"/d","/c").find("anisotropy")==std::string::npos);
+    m.anisotropy=0;assert(xd::native_ini(m,"/d","/c").find("anisotropy = 1\n")!=std::string::npos);
+    bool rejected=false;try{xd::native_ini(m,"/d\nmsaa = 8","/c");}catch(const std::runtime_error&){rejected=true;}assert(rejected);
+    {xd::Ini own(root/"xd-settings.ini");own.set("Launcher","NativeMsaa","3");own.save();}
+    assert(xd::Settings::load(root).msaa==1);
+    m.backend_kind=0;m.save(root);assert(xd::Settings::load(root).backend_kind==0);
+  }
   // A pad section holding only dead zones leaves Dolphin without a device, so the
   // launcher manages it. A profile with a device is kept until the player opts in.
   auto controls=root/"controls";std::filesystem::create_directories(controls/"Config");

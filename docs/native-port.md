@@ -9,8 +9,14 @@ source for the host CPU, instead of translating `main.dol` and running it with
 ModernGekko's Dolphin-derived hardware and fallback CPU.
 
 The existing recompilation remains the playable alpha and the Galeforce
-launcher's game path. The port does not yet link, boot, or render. Nothing here
-claims gameplay, performance, or parity.
+launcher's default game path. Since 2026-12-20, the port links into one native
+executable (`xd-native`) on Linux x86-64 and Windows x86-64, boots, renders
+through Aurora, and plays the opening through the first battle to the lab in
+measured runs (below). A save in the lab and a reload into it from a new process
+were measured on Windows. In deterministic mode, Linux and Windows produce
+byte-identical MEM1 through the lab. The Mac build, a full playthrough and parity with the
+recomp have not been measured. Nothing here claims more than the runs
+recorded.
 
 ## Architecture: the guest model
 
@@ -78,6 +84,47 @@ affect it.
 
 ## Current measured state
 
+### Measured runs (2026-12-20)
+
+All runs used the verified retail disc extracted to `extracted/GXXE01`, a copy of
+a fresh native memory card, and a fixed input script
+(`XD_INPUT="320:A,1500:START,1800:A,…,3150:UP,3250:A"`, then A every 120
+retraces from 3500). They covered the warning screen, title, new game, name
+entry, the opening cinematic, the opening battle and the lab.
+
+| Run | Platform, renderer | Retraces | Result |
+|---|---|---:|---|
+| run72 | Linux (WSL), headless, software adapter | 16,000 in 267 s | The opening battle completes (the opponent's Metagross faints), then the lab cutscene and dialogue, then free control in the lab. This is the same point the historical recomp run reached. Audio output has non-zero level throughout |
+| win1 | Windows 11, headless, D3D12 | 2,400 | Warning screen, title, PRESS START, "no save file" card prompt |
+| win2 | Windows 11, windowed, D3D12 | 900 | 300 retraces every 5.0 s (59.94 Hz real time), exit 0 |
+| win3a / win3b | Windows 11, headless, D3D12, throttled | 9,000 each in 145.2 s | Baseline 150 presented frames per 300 retraces in the cinematic and battle. With `--fps60`, 270–300 per 300. The frame lock is cleared at retrace 4,730 |
+| run73a / run73b | Linux (WSL), headless, `--virtual-clock` | 9,000 each | Same scenes at the same retraces with and without `--fps60`. Audio dumps are the same length (18,441,644 bytes) |
+| run76 | Linux (WSL), headless, software adapter, 1280x720, all play options (`--fps60 --widescreen --text-speed fast --battle-speed 2 --unthrottled`) | 16,500 in 236.9 s | Lab reached by about retrace 12,000. Text hook scaled 100,791 calls; the battle-wait hook ran 9 waits, cutting 519 frames to 260. Widescreen captures for the title, name entry, battle HUD (4:3, centred) and lab look correct |
+| win6 / win7 | Windows 11, headless, D3D12, all options | 10,500–11,100 | Access violation in `GStextureGetFormat` under the fade callback. The decomp calls that callback through a prototype that does not match its definition. The Microsoft x64 ABI assigns argument registers by position, so the arguments arrived in the wrong registers. The fix is the System V convention for guest code on Windows (see Windows notes) |
+| win8 | Windows 11, headless, D3D12, 1280x720, all options, throttled | 16,500, exit 0 | Same scenes as run76, no fault. Menus run 300 per 300 retraces with 84–93% idle. The cinematic dips to 217–237 per 300, and the lab drops to about 150 per 300 (30 FPS) with 0% idle |
+| run77 | Linux (WSL), headless, software adapter, 1280x720, all options, after the bridge/GP speed fixes | 16,500 in 245 s, exit 0 | Same scenes as run76 with 6 REL links. Widescreen captures of the menu, name entry, battle and lab are correct. The archive probes are unchanged (1,390 archives, 3,167,628 of 3,167,628 relocations, 1,406 of 1,406 symbols) |
+| run78 | Linux (WSL), headless, all options, with the new fiber switch (`fiber_switch.cpp`) | 16,500 in 195 s, exit 0 | Lab reached, with 6 REL links and the same scenes as run77. It ran 20% faster than run77's 245 s, because fibers no longer use `swapcontext` |
+| deta / detb | Linux (WSL), headless, `--deterministic`, with guest patch 0010 | 13,200 each, exit 0 | Both runs reach the lab, and all 21 captures (every 600 retraces) are byte-identical between the two runs. The hook counters are identical too |
+| win9–win12 | Windows 11, headless, D3D12 on WARP (software; the GPU was in a driver error state), 1280x720, all options | 15,000–16,500 | Profiling. In the lab the game thread spent 80% of its time in the bridge: about 5,200 draws and 42,000 GP commands per frame. The causes were `getenv` on per-draw and per-clear paths, a byte-by-byte copy of each command in the host GP reader, and rebuilding the vertex layout on every draw. With those fixed (win11), the lab runs 300 per 300 retraces with 35% idle, up from 140–145 with 0% idle. The cinematic still dips to 164–254 per 300 because the game thread waits on Aurora's staging buffers, At 640x480 (win13) the same window runs 283–300 per 300 with 50–59% idle, so WARP's fill rate, not the port's CPU path, is the limit there. No hardware-GPU Windows run has been measured since |
+| parl1 / parl2 / parw1 | Linux (WSL) twice and Windows 11 (WARP), headless, `--deterministic`, same input script, guest patches through 0011 | MEM1 dumped (`XD_DUMP_AT`) at retraces 3,000, 6,000 and 12,000 | All MEM1 dumps are byte-identical across the three runs, so the Linux and Windows builds compute the same game state through the lab. Before the fix, one word at retrace 3,000 differed. `gs_main` passed the return value of a void GSthread entry to `threadExitFunc`, which stored it in `thread->result`. That value was the low half of a host pointer. Host code now passes 0; `GSthreadClose`, the only reader, has no caller that uses the result. A gdb hardware watchpoint on the guest address found the writer |
+| elevator, busy3 | Linux (WSL), headless; an injected long frame, then three runs to the lab with 20 busy loops saturating the host | 14,800; 13,200 each, exit 0 | The rare walk out of the lab at the elevator is XD's own collision code. The player is pinned at the left door frame. A single game frame of 5–10 vsyncs makes the 3.82-unit step's last wall test land 0.3 units behind the frame's face, near a corner. The push-out then points into the gap, and the next frames find no wall. Injecting one 5-vsync frame (`GSgfxVideoGetLastRenderTime`) reproduces it every time. Frames of 2–4 vsyncs never escape. Under the old host clock with full load, 11 lab frames were 5+ vsyncs long (longest 17.8). With the virtual clock and busy-retrace hold now the default, no lab frame exceeded 2.5 vsyncs, the lab still presented 150 frames per 300 retraces, and the only frames over 2.5 were frames 1–2 at boot |
+| winvc / linvc / parvc | Windows 11 (WARP) and Linux (WSL), headless, throttled defaults (virtual clock and busy-retrace hold), all play options | 16,500 each, exit 0 | Both reach the lab with 6 REL links and present 300 frames per 300 retraces (60 FPS mode) in every window from the battle to the lab. Windows idles 23–32% in the lab. The Windows contact sheet (title, cinematic, battle, lab) is correct. Deterministic MEM1 at retraces 3,000 and 12,000 matches the earlier hashes |
+| play2, fixf3 / winf3 | Linux (WSL) and Windows 11, headless, `--deterministic`, from a lab save | Story checkpoints to retrace ~6,000 | The story continued from the lab save to Lily's "find Jovi" scene and the P★DA with Krane's e-mail; each checkpoint card reloads in place. Riding the apartment elevator to 2F then crashed on both platforms (SIGFPE / 0xC0000094, integer divide by zero in `_movieDaemon`). With the PowerPC division rule both runs reach 2F and continue to retrace 6,000 with exit 0. The self-test, probes and deterministic MEM1 hashes are unchanged. The same runs showed geometry missing for a few seconds after entering areas while pipelines compiled, and the default now waits for compilation |
+| play3 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From the P★DA save to Gateon Port; the c8 run went to retrace 20,200 | The story ran from Adon on apartment 2F through Kaminko's manor (Jovi joins the party), the old man on lab 2F, Krane's Snag Machine scene and the kidnap, the Spy Naps battle with **Teddiursa snagged**, Lily's parts request, Aidan's memo, the world map, and the Gateon Port scene with Zook, Verich and Ardos. Each checkpoint card reloads into its scene (Gateon Port: floor 0x99, story flag 964 = 140, one Shadow Pokémon). No fault, assert or stub appeared in the logs. A suspected fast-text softlock at "MIMI: MIMI!" was the input running out of A presses: with A continuing, fast text finishes the scene (run p9a), and normal speed shows the same box without a prompt arrow |
+| play4 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Gateon Port to Eagun beaten in the Relic Forest (story flag 964 = 270) | The story continued through Gateon Port and Agate Village to Eagun's battle in the Relic Forest. Every run exited normally with no fault, assert or panic. Kaminko's manor (including the basement), HQ, the apartments and lab 2F all behaved correctly afterwards; the trigger for the next story step was not found in that session. Unconfirmed against Dolphin: talking to Eagun again without moving starts nothing until the hero steps away and back |
+| play5 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Eagun (flag 270) to Cipher Lab B1 (flag 320), saved at retrace 18,600 of the last leg (play time 1:46) | The next triggers came from the disassembled floor scripts (234). Teddiursa's heart gauge was emptied and it was purified at the Relic Stone (flags 280–300). The run then went through Mt. Battle's Area 1 booth battles and Vander's scene (310), the PDA mail, the Mystery Facility and the Hexagon Brothers (320), and the Browsix and Corla battles into lab B1. Seven checkpoint cards reload in place. Of 107 runs, none faulted, asserted or panicked. Every apparent stall came from the test input (a mail waiting for A, the talk distance, A presses restarting talks). Lovrina's battle was not reached: the two-Pokémon level-14 team is too weak |
+
+The two fixes that took the opening battle to the lab were:
+- guest patch 0009, the MWCC vtable placement in `FloorModuleList`;
+- the host `salInitAi` setting MusyX's `synthInfo.numSamples` to 0x20, as retail
+  does. Without it no synth voice ever ended, and battle move sequences waited
+  forever on sound effects.
+
+Counters in these logs come from the port's own report every 300 retraces: VI
+flushes, frame buffers set, GP commands and draws, and EFB/XFB copies. There is
+no fallback CPU in the port. Every guest function that runs is lowered native
+code or a host replacement, and the link reports 0 stubbed imports.
+
 ### Guest-model build census
 
 `python3 scripts/port_guest.py census` compiles every unit configured by the
@@ -123,8 +170,19 @@ Every archive on the disc has the single root symbol `scene_data` (16 also have
 `python3 scripts/port_guest.py selftest` needs no disc. It lowers
 `tests/guest/lower_cases.c` and checks retail byte order and struct offsets,
 MSB-first bitfields, relocated pointers in static data, function-pointer tables,
-PowerPC varargs, by-value aggregate copies, recursion on the guest stack, and
-pointers round-tripped through `unsigned int`.
+PowerPC varargs, by-value aggregate copies, recursion on the guest stack,
+pointers round-tripped through `unsigned int`, and integer division.
+
+Integer division keeps PowerPC semantics, because `divw`/`divwu` never trap but
+host division does. `divwu` by zero gives 0. `divw` by zero, or 0x80000000 / -1,
+gives -1 for a negative dividend and 0 otherwise; these are the values in
+Dolphin's hardware-tested interpreter. Remainders are `a - (a / b) * b`, as
+PowerPC code computes them. 64-bit division is MWCC's `__div2i`/`__div2u`
+routine. Its result for a zero divisor is not modelled, so the runtime stops
+there with a named error (`xd_guest_div64_check`). The game needs this rule:
+`_movieDaemon` takes `OSGetTick() % tracks` for a silent movie with 0 tracks
+when the player rides the apartment elevator to 2F. That trapped on both Linux
+and Windows before the rule.
 
 ## Platform layer
 
@@ -134,20 +192,19 @@ keeps calling SDK functions; the port supplies host implementations under the
 receive guest addresses and read or write guest memory through
 `port/include/port/guest_runtime.h`.
 
-| SDK area | Host plan |
+| SDK area | Host implementation (`port/src/host`) |
 |---|---|
-| OS arena, heaps, alloc | Guest window and arena (the runtime above); OS heap code can stay guest code |
-| OS threads, alarms, interrupts | Host threads with a single run baton (OSThread is effectively cooperative); alarms serviced from the frame loop; one guest stack per thread |
-| GSthread (MWCC asm context switch) | Host fibers/coroutines with their own guest stacks |
-| DVD | Reads from the verified extracted disc under `extracted/GXXE01/files` |
-| CARD | Host save files, byte-compatible with GameCube card data; reuse `saves.hpp` slot and backup rules |
-| PAD/SI | SDL gamepad; reuse the launcher's input configuration |
-| VI | Host window, presentation and VI-rate timing |
-| GX | GX-API renderer reading guest-memory (big-endian) display lists, textures and vertex arrays. Evaluate Aurora (the GX layer used by Metaforce) for API coverage, display-list handling, license and Metal/D3D/Vulkan support |
-| AX/DSP, AI, AR | Software AX mixer feeding host audio; MusyX stays guest code |
-| MTX | The SDK's C implementations instead of paired-single assembly |
-| THP movies | Host decode path for the THP video/audio streams |
-| C library hot spots | `memcpy`/`memset`/`strcmp` and similar can be host functions over guest memory |
+| OS arena, heaps, alloc | Guest window with the retail arena bounds (`boot.cpp`); OS heap code stays guest code |
+| OS threads, alarms, interrupts | Cooperative OS threads on host fibers with guest stacks (Windows fibers; elsewhere a callee-saved-register switch for x86-64 and arm64 in `fiber_switch.cpp`, because macOS arm64 has no working `makecontext` and Linux `swapcontext` makes a system call per switch); alarms and deferred interrupts are pumped from the frame loop (`os.cpp`, `core.cpp`) |
+| GSthread (MWCC asm context switch) | Host fibers with their own guest stacks |
+| DVD | Synchronous reads from the extracted disc with deferred callbacks (`dvd.cpp`) |
+| CARD | Slot A on a raw 251-block card image with the SDK's file system rules, so saves are byte-compatible with a real card (`card.cpp`). The `saves.hpp` slot and backup rules are not applied yet |
+| PAD/SI | Aurora/SDL3 gamepads and keyboard (X=A, Z=B, Return=Start, arrows=stick); profiles persist in the user directory |
+| VI | 59.94 Hz retrace clock with pre/post-retrace and pad callbacks (`vi.cpp`) |
+| GX | Guest GX library runs unchanged; the host emulates the PI write-gather pipe, CP FIFO and GP front end (`gp.cpp`) and hands decoded commands to the renderer bridge (`port/render/xdrender.cpp`), which forwards them to Aurora (WebGPU: D3D12, Vulkan, Metal) |
+| AX/DSP, AI, AR | The MusyX DSP command list is executed on the host (`audio.cpp`); MusyX stays guest code. The polyphase resampler is approximated and ITD is not applied |
+| REL modules | Retail RELs from the disc are linked against the port's addresses through a generated retail symbol table (`rel.cpp`) |
+| THP movies | The video decode runs in the bridge (Aurora's portable decoder); THP audio stays guest code |
 | MetroTRK, OdemuExi, DB, AMC, EXIBios, GBA link | Not built, or stubbed |
 
 Hardware register addresses (`0xCC00xxxx`) fall inside the guest window but are
@@ -161,12 +218,28 @@ compatible and preserve upstream notices.
 ## Where port edits live
 
 The guest model needs no data-model edits. Decomp source edits are only for MWCC
-dialect Clang cannot compile (`asm` bodies, lvalue casts, a few declarations).
-They go in the ordered patch series in `port/patches/xd-decomp/`, applied by
-`scripts/port_tree.py` to a disposable copy at `build/port/decomp`. Guard them
-with `XD_GUEST_MODEL`, which MWCC never defines. The pinned `lib/xd-decomp`
-submodule is never modified, and the guest census and probe currently run on it
-unpatched.
+dialect and MWCC ABI behavior that Clang does not reproduce. They go in the
+ordered guest patch series in `port/patches/xd-decomp-guest/`, applied by
+`scripts/port_tree.py --series guest` to a disposable copy at
+`build/port/decomp-guest`, and are guarded with `XD_GUEST_MODEL`, which MWCC
+never defines:
+
+| Patch | Purpose |
+|---|---|
+| 0001 | MWCC dialect Clang cannot compile: lvalue casts, declarations, scope jumps, the PowerPC `va_list`, paired-single quantized casts in C |
+| 0002 | Globals at fixed guest addresses, which `xdlower` resolves |
+| 0003 | Declarations that match retail symbols: `fake_tgmath.h` float overloads and missing prototypes |
+| 0004 | MWCC's out-of-line copies of inline functions that other units call |
+| 0005 | GX paired-single assembly replaced by C |
+| 0006 | Static constructor registration |
+| 0007 | The GX light FIFO push |
+| 0008 | Functions that MWCC let fall off the end without a return |
+| 0009 | MWCC places a polymorphic class's vtable pointer after its first members; Clang places it first. `FloorModuleList`'s hand-written layout mirror follows Clang under the guest model |
+| 0010 | The same vtable placement for `GSscript::Tiga`. `FloorScriptLayout.mapping` (read by `Tiga::isMapping`) is at 0x940 under the guest model. At 0x93c it read `resultVar`, so the "is a script mapped?" check behind `floorExecScriptIntegerByName` and the people move-script unblocking depended on an unrelated field |
+| 0011 | The same placement for `CMetaMenu` in the Purification Chamber hologram menu (`menuHologramLayout.hpp`). The other menu units, including `menuPocketTool.cpp`, which defines the shared `CMetaMenu` methods, see its members in an 8-byte-aligned base that Clang puts at offset 8. The hologram unit saw them at 4, so every shared field (window table, fade state, key info, timers) was off by 4 between the two sides. Under the guest model the hologram layout uses the same offsets. An audit of the Clang record and vtable layouts of all 414 C++ units found no other mismatch |
+
+The pinned `lib/xd-decomp` submodule is never modified. The host-model series
+in `port/patches/xd-decomp/` (0001–0002, `TARGET_PC`) is superseded.
 
 `xdlower` handles GCC-style inline asm that the decomp already provides for
 non-MWCC compilers when it recognizes the idiom. Today the only one is the
@@ -174,7 +247,9 @@ non-MWCC compilers when it recognizes the idiom. Today the only one is the
 by name instead of producing wrong code.
 
 **Matching gate.** Every decomp patch must keep the MWCC build byte-identical.
-Patches 0001–0002 were applied to a clean worktree of the pinned decomp and
+The guest series is guarded by `XD_GUEST_MODEL` and has not been run through
+the gate yet; do that before moving any of it upstream. The host-model patches
+0001–0002 were applied to a clean worktree of the pinned decomp and
 built with its MWCC toolchain on 2026-12-19. `main.dol` and `source.dol` both
 reproduced retail SHA-1 `ff9e752e…`. Repeat this for every new patch: create a
 worktree at the pin, `git apply` the series, copy `orig/GXXE01`, then run
@@ -187,26 +262,23 @@ xd-decomp, with this gate required, is an owner decision.
 Each milestone reports measurements, not just successful compilation.
 
 1. **Baseline. Done.** Submodule pinned, host-model census, archive probe.
-2. **Compile everything needed. In progress.** Guest model working end to end
-   on real data; 630 / 733 units reach host object code. Remaining: the 42 game
-   units on MWCC dialect, the 6 runtime and 7 MSL units, and the decision on
-   which SDK units are replaced rather than compiled.
-3. **Link and boot headless.** Host SDK layer (OS, DVD-on-files, arena, threads
-   with guest stacks), a guest-wide symbol check that every `xdg_` reference
-   resolves, then enter `main` and reach the game's first frame loop with
-   logging. Report how far boot progresses.
-4. **Differential test.** Compare guest memory at fixed load points (archives
-   loaded, first field scene) with RAM from the existing recompilation, which
-   serves as the oracle.
-5. **First frame.** GX backend; reach the title screen. Report frame timing and
-   the cost of guest memory access in hot paths.
-6. **Audio, input, saves.** Report AX voice/underrun counts and verify save
-   compatibility with existing card data.
-7. **Gameplay parity and enhancements.** Replay the historical lab route and the
-   acceptance scenarios in `docs/player-features.md`. Re-express widescreen,
-   60 FPS, battle speed, text speed and the Companion as source changes; the
-   interpreter-range and register-ABI hook rules then no longer apply to the
-   port. Integrate the native build into Galeforce's player-side build.
+2. **Compile everything needed. Done.** 629 guest units plus the host platform
+   layer link with 0 stubbed imports and 0 signature conflicts.
+3. **Link and boot headless. Done.** Boots to the title and new game.
+4. **Differential test. Not started.** Guest memory compared with the recomp's
+   RAM at fixed load points.
+5. **First frame. Done on Linux and Windows.** Title screen and 3D scenes render
+   through Aurora. Guest-memory access cost in hot paths is not measured yet.
+6. **Audio, input, saves. Done for the measured path.** Audio plays and the
+   keyboard and gamepads work. A save/reload round trip was verified on Windows.
+   In-lab SAVE showed "Your progress has been saved!", and a new process
+   CONTINUEd into the lab with the same name, play time and party. A control
+   run on the unsaved card defaulted to NEW GAME. On the saved 2 MiB card the
+   header, directory and block-table checksums pass. Only the directory and
+   blocks inside the XD file's chain changed. Saving on a blank card (file
+   creation) and later-game saves have not been tested.
+7. **Gameplay parity and enhancements. In progress.** Opening battle to the lab
+   is measured. Play options are below.
 
 ## Toward a playable PC, Mac and Linux release
 
@@ -222,21 +294,51 @@ built from this repository against the same LLVM version. Because it is built
 from the player's own decomp checkout and disc, nothing derived from the game
 ships.
 
-Play options in the native port are ordinary source changes instead of runtime
-hooks, so they can be broader than the recomp's:
+Play options are host-side and never change the decomp source. Options that
+intercept guest functions use the hook manifest `port/hooks.txt`, applied by
+`xdlower -prepare -hooks` before optimization. It has three rule types:
+- `wrap F` sends every use of `F` (calls, function pointers, initializers) to the
+  host's `xdg_F`, which can call the original `xdg_F$xd_orig`;
+- `redirect unit::C -> F` sends only the calls to `F` inside `C` to a host function;
+- `export unit::V` exposes a static variable.
+A rule that matches nothing, or matches more than one unit, fails the build by
+name. The link checks every hook's host definition against the lowered
+signature, and every host declaration of a guest symbol against its definition. The port reads `native.ini` from the user directory
+(`build/user/native` in development), then applies command-line flags, and
+logs the effective values at start. In the launcher's dev build, a
+"Native (preview)" backend writes that file.
 
-| Option | Native-port implementation |
-|---|---|
-| Widescreen (default off) | World aspect via the game camera's perspective; the HUD stays 4:3 and edge-anchored through XD's mirrored sprite projection. Framebuffer-copy and shadow orthographic passes keep their original projection |
-| 60 FPS (default off) | XD's native 60 Hz presentation (lock rate 0), elapsed-time accounting unchanged; frame-time logging before it is advertised |
-| Internal resolution, MSAA, anisotropic filtering | GX backend render-target scale; EFB copies and readbacks scaled consistently |
-| Battle speed, text speed / instant text | Battle wait helpers, waza timeline and `_msgMainSub` mode, following `docs/decomp-integration.md`; command order, RNG and prompts unchanged |
-| Skip intro movies, faster boot | Title flow and THP playback |
-| Texture packs | Keep the Dolphin pack format the recomp supports; the loader is reimplemented in the GX backend, since the recomp's loader lives in Dolphin VideoCommon |
-| Companion and gameplay options | Existing `Live/` protocol and gameplay options, read directly from guest memory |
+| Option | Flag / `native.ini` key | State |
+|---|---|---|
+| 60 FPS (default off) | `--fps60` / `fps60` | Implemented. Before the game's pre-retrace callback, the VI clears XD's frame-lock rate whenever the game sets it. VI clock, `OSGetTime` and audio rate are unchanged. Measured 54–60 presented FPS in the cinematic and battle on D3D12, against 30 without it. Preview until longer scenes and frame-time logs are measured |
+| Widescreen (default off) | `--widescreen` / `widescreen` | Preview, in the renderer bridge. Aurora stretches the content framebuffer to the window. Per draw, the bridge widens world perspective projections, keeping the vertical field of view. It keeps XD's mirrored sprite/text perspective and screen-space orthographic 2D at 4:3 in the centre, and keeps full-surface quads (fades, copy passes, backdrops) full-screen. It maps partial viewports (menu portraits, the shadow pass) and their scissors and EFB copies through the same centre compression. Captured at 1280×720 on the title, name entry, battle, dialogue, fade and lab. Off is byte-identical to the bridge without it. A full-width scissor is compressed to the 4:3 area, which clips the main menu's button bar where it used to run to the right edge. Known gaps: geometry the game culls outside 4:3 can leave black edges, some 2D backdrops (the name-entry stripes) stay 4:3, and the opening cinematic's light glow overlay stops short of the left edge |
+| Fullscreen, window size | `--fullscreen`, `--window WxH` | Passed to Aurora. The window size also sets the headless capture size |
+| MSAA, anisotropic filtering, internal resolution | `--msaa N`, `--anisotropy N`, `--internal-scale N` | Passed to Aurora. Effects not yet verified in captures |
+| Text speed | `--text-speed normal\|fast` / `text_speed` | Hook: `_msgMainSub`'s frame time ×3, as the recomp. Measured: every message frame scaled; the lab dialogue runs ahead of the normal-speed run |
+| Battle speed | `--battle-speed 1\|1.5\|2` / `battle_speed` | Hook: battle-flow waits (`_fightMainWaitFrameSub`) last ceil(frames / factor), as the recomp's waits. The recomp also scales battle animation; that part is not ported. Measured over the opening battle at ×2: 9 waits, 519 → 260 frames |
+| Rumble, fullscreen toggle | — | `PADControlAllMotors` reaches Aurora's gamepad rumble; Alt+Enter or F11 toggles fullscreen in a window. `--fullscreen` was measured on Windows: the window covered the 2560x1440 screen. Switching Options → Rumble Feature from Off to On makes the game start the motor (`GSinputMotorStart`). The port logs `rumble: first start on port 1` at that point (Windows, retrace 3,352) and forwards the command to Aurora's `PADControlAllMotors`. The opening battle never starts the motor. The hotkey and physical vibration have not been exercised, since the test session cannot focus the window and has no controller |
+| Skip intro movies, texture packs, Companion, cheats | — | Not started |
+| Game clock (default) and `--host-clock` | virtual clock | `OSGetTime` follows the VI retrace count, as a console's timebase follows its own progress. While the game runs without waiting, one due retrace is delivered and further ones are held until it waits (or every 4 retraces if it never does). A slow host then slows the game down instead of handing one game frame a long time step. XD steps movement and wall collision by the measured frame length. At 5 or more vsyncs per frame, its own wall test can push the player through the lab elevator door frame into the void (see the elevator row in Measured runs). `--host-clock` restores host time for comparison |
+| `--unthrottled`, `--deterministic` (tests only) | — | `--unthrottled` runs the VI as fast as the host allows (16,500 retraces in 48 s headless). `--deterministic` also stops host time reaching the guest. Retraces happen only when the game waits for one, or after a fixed number of pumps. OS time advances a fixed step per read, and the calendar starts at 2006-01-01. Runs with the same input then repeat, which makes rare bugs reproducible. `--virtual-clock` is accepted for old scripts and is now the default |
+| Shader compilation | wait | Draws wait for a pipeline that is still compiling. A first-time compile stalls that frame instead of drawing it with geometry missing. Aurora's on-disk pipeline cache warms later runs, and the virtual clock keeps a stall from becoming a long game frame. `--async-shaders` (`async_shaders = on`) skips those draws until their pipeline is ready (pop-in) |
 
 Each option keeps the acceptance scenarios in `docs/player-features.md`.
-Windows builds use Clang. Mac builds use Metal and Linux uses Vulkan through the
+
+**Calling convention on Windows.** PowerPC, System V x86-64 and AAPCS64 assign
+integer and floating-point arguments to separate registers. The decomp relies on
+that: it calls functions through pointer types whose parameter lists disagree
+with the definitions. For example, the fade effects call
+`(u32, s32, ptr, ptr, f32 ×4)` callbacks that are defined as
+`(u32, bool, f32 ×4, ptr)`. The Microsoft x64 convention assigns registers by
+position, which corrupts these calls; it crashed the end-of-battle fade. So on
+Windows x86-64, `xdlower` gives guest functions, calls to them and indirect calls
+the System V convention (`x86_64_sysvcc`), and host code uses `XD_GUEST_ABI`
+(`__attribute__((sysv_abi))`, part of `XDG`).
+
+Windows builds currently cross-compile with Clang 18 from WSL against the MSVC
+STL and link with MSVC `link.exe` (`port_guest.py link --host-triple
+x86_64-pc-windows-msvc --msvc DIR --winsdk DIR`). The renderer DLL builds with
+`cl` and CMake, and Aurora fetches prebuilt Dawn and SDL3. Mac builds use Metal and Linux uses Vulkan through the
 chosen GX backend. Distribution keeps the Galeforce model: the player's own disc
 feeds a local build, and no game data or built binary is shipped.
 
@@ -251,6 +353,14 @@ git -C lib/xd-decomp submodule update --init extern/musyx
 python3 scripts/port_guest.py selftest   # disc-free lowering checks
 python3 scripts/port_guest.py census     # build/port/guest/report.{md,json}
 python3 scripts/port_guest.py probe      # lowered archive parser over the disc
+python3 scripts/port_guest.py link       # build/port/guest/xd-native
+# Renderer bridge: CMake project in port/render (Aurora submodule), producing
+# libxdrender.so / xdrender.dll next to xd-native.
+
+# Run from the repository root (disc in extracted/GXXE01).
+build/port/guest/xd-native [--fps60] [--widescreen] [--window 1280x720] ...
+XD_HEADLESS=1 XD_CAPTURE_EVERY=300:DIR XD_INPUT="320:A,1500:START" \
+    build/port/guest/xd-native --frames 3000 --card-a COPY.raw
 
 # Host model (superseded, kept for comparison).
 python3 scripts/port_tree.py             # build/port/decomp with patches applied
@@ -259,6 +369,23 @@ python3 scripts/port_census.py --decomp lib/xd-decomp --cc clang --cxx clang++ \
     --target powerpc-unknown-eabi --out build/port/census-ppc32
 python3 scripts/port_archive_probe.py    # host-layout archive parser over the disc
 ```
+
+Debugging environment variables:
+- Logging and tracing: `XD_LOG`, `XD_DVD_TRACE`, `XD_REL_TRACE`, `XD_GP_TRACE`.
+- Backtraces and dumps: `XD_GP_BT`, `XD_GS_BT=N[:SKIP][@RETRACE]` (GSthread
+  backtraces), `XD_BT_AT=R,...`, `XD_DUMP_AT=R:PATH` (MEM1, plus host holder
+  data on Linux), `XD_FAULT_DUMP=PATH`.
+- Checks: `XD_HEAP_CHECK=ADDR:N`, `XD_STATIC_GUARD`, `XD_WATCHDOG`, `XD_STRICT_STUBS`.
+- Capture and input: `XD_AUDIO_DUMP=WAV`, `XD_CAPTURE=R:PATH`,
+  `XD_CAPTURE_EVERY=K:DIR`, `XD_INPUT=R:BUTTON,...`.
+- Renderer: `XD_HEADLESS=1`, `XD_RENDER=0|PATH`, `XD_AUDIO=0`.
+- Profiling: `XD_PROFILE=1` adds a per-report line splitting wall time into GP
+  processing (and the bridge within it), retrace/poll, the AI callback (DSP mix,
+  audio output) and guest code. On Windows, `XD_SAMPLE=PATH` (with
+  `XD_SAMPLE_FROM=R`) samples the game thread's stack about once per millisecond;
+  `python3 scripts/port_profile.py PATH --symbolizer llvm-symbolizer` reports self
+  and inclusive time by function, using the PDBs next to the exe and bridge DLL
+  (copy `xdrender.pdb` there). Use perf on Linux.
 
 The census, probe and guest builds verify the retail `main.dol` SHA-1 and
 generate the decomp's private data headers under `build/port`. To add a patch,

@@ -1,0 +1,34 @@
+diff --git a/src/dolphin/gx/GXLight.c b/src/dolphin/gx/GXLight.c
+index d1b005d..2a5f947 100644
+--- a/src/dolphin/gx/GXLight.c
++++ b/src/dolphin/gx/GXLight.c
+@@ -345,7 +345,28 @@ static inline void PushLight(const register GXLightObj* lt_obj, register void* d
+ 		psq_st  pz_dx, 0(dest), 0, 0
+ 		psq_st  dy_dz, 0(dest), 0, 0
+ 	}
+-#endif  // clang-format on
++#elif defined(XD_GUEST_MODEL)  // clang-format on
++    /* The same 64 bytes through ordinary FIFO stores: three zero words, the
++       color, then the twelve floats in object order (psq_st writes pairs). */
++    const __GXLightObjInt_struct* obj = (const __GXLightObjInt_struct*)lt_obj;
++    (void)dest;
++    GX_WRITE_U32(0);
++    GX_WRITE_U32(0);
++    GX_WRITE_U32(0);
++    GX_WRITE_U32(obj->Color);
++    GX_WRITE_F32(obj->a[0]);
++    GX_WRITE_F32(obj->a[1]);
++    GX_WRITE_F32(obj->a[2]);
++    GX_WRITE_F32(obj->k[0]);
++    GX_WRITE_F32(obj->k[1]);
++    GX_WRITE_F32(obj->k[2]);
++    GX_WRITE_F32(obj->lpos[0]);
++    GX_WRITE_F32(obj->lpos[1]);
++    GX_WRITE_F32(obj->lpos[2]);
++    GX_WRITE_F32(obj->ldir[0]);
++    GX_WRITE_F32(obj->ldir[1]);
++    GX_WRITE_F32(obj->ldir[2]);
++#endif
+ }
+ 
+ void GXLoadLightObjImm(const GXLightObj* lt_obj, GXLightID light) {

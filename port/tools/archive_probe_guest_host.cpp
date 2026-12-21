@@ -50,6 +50,7 @@ extern "C" int archive_probe_init(unsigned int arena_size)
     result_block = top;
     // Stack: 8 MiB below the static region; static data: the last 16 MiB.
     if (xd_guest_start(arena_size + kHeadroom, top + (16u << 20), 16u << 20, top + (16u << 20)) != 0) return 1;
+    xd_guest_run_ctors();
     return 0;
 }
 

@@ -99,3 +99,93 @@ void guest_set_bits(unsigned int high, unsigned int low)
     g_record.high = high;
     g_record.low = low;
 }
+
+/* Volatile accesses go through the runtime; hardware registers (0xCC......)
+ * reach the MMIO handlers even when the access is not volatile. */
+volatile unsigned int g_volatile;
+
+unsigned int guest_hardware(void)
+{
+    *(volatile unsigned short*)0xCC00100Au = 0x1234;
+    *(volatile unsigned char*)0xCC008000u = 0x61;
+    *(volatile unsigned int*)0xCC008000u = 0x45000002u;
+    g_volatile = 0xA1B2C3D4u;
+    return *(unsigned int*)0xCC003014u + (g_volatile == 0xA1B2C3D4u);
+}
+
+/* AT_ADDRESS globals resolve to their fixed address. */
+extern unsigned int g_fixed __attribute__((section(".xd_fixed.0x80000034")));
+
+void guest_set_fixed(unsigned int v) { g_fixed = v; }
+
+/* Dynamic allocas are carved from the guest stack. */
+int guest_alloca(int n)
+{
+    int* p = (int*)__builtin_alloca(n * sizeof(int));
+    int i, total = 0;
+    for (i = 0; i < n; i++) p[i] = i + 1;
+    for (i = 0; i < n; i++) total += p[i];
+    return total;
+}
+
+/* Integer division has PowerPC divw/divwu semantics: it never traps, a zero
+ * divisor or 0x80000000 / -1 gives a defined quotient, and remainders are
+ * a - (a / b) * b. GSmovie divides OSGetTick() by a silent movie's zero track
+ * count, which trapped the host before this rule. */
+int guest_sdiv(int a, int b) { return a / b; }
+int guest_srem(int a, int b) { return a % b; }
+unsigned guest_udiv(unsigned a, unsigned b) { return a / b; }
+unsigned guest_urem(unsigned a, unsigned b) { return a % b; }
+long long guest_sdiv64(long long a, long long b) { return a / b; }
+
+/* Unprototyped calls are adapted to the definition in another unit
+ * (lower_cases2.cpp) through the merged signature map: int and double
+ * arguments, a narrow sign-extended parameter, and an unused one. */
+int kr_mixed();
+int kr_narrow();
+int kr_unused();
+
+int guest_kr(void) { return kr_mixed(3, 4.5) * 10000 + kr_narrow(-2) * 100 + kr_unused(7, 8); }
+
+/* MWCC-style out-of-line inline copies: C99 `extern inline` with external
+ * linkage is defined in both units and must link once (WeakODR); the C++
+ * inline function defined only in the other unit must survive. */
+extern inline int twice_hint(int x) { return 2 * x; }
+int kept_inline(int x);
+
+int guest_inline(void) { return twice_hint(5) * 100 + kept_inline(4); }
+
+/* MWCC-style static initializer registration: a function pointer array in
+ * .ctors (marked used by the guest model) runs its entries in order. */
+static int g_ctor_order;
+static void ctor_first(void) { g_ctor_order = g_ctor_order * 10 + 1; }
+static void ctor_second(void) { g_ctor_order = g_ctor_order * 10 + 2; }
+__attribute__((used, section(".ctors"))) static void (*const ctor_table[])(void) = {ctor_first, ctor_second, 0};
+
+int guest_ctor_order(void) { return g_ctor_order; }
+
+/* MWCC keeps every access to a constant hardware address, and the decomp
+ * writes the GX FIFO through plain pointers, some held in locals: repeated
+ * stores to the same register must all reach it, in order. */
+void guest_fifo_plain(void)
+{
+    short* pipe = (short*)0xCC008000;
+    *pipe = 1;
+    *pipe = 2;
+    *(unsigned int*)0xCC008000 = 0x11223344u;
+    *(unsigned char*)0xCC008000 = 5;
+}
+
+/* DMA engines need 32-byte aligned buffers; retail placed static buffers so.
+ * Objects of 32 bytes or more get that alignment; the odd-sized neighbours
+ * make a 4-byte-aligned placement likely if the rule were missing. */
+static char g_pad_a[3];
+static unsigned int g_dma_buffer[8];
+static char g_pad_b[5];
+static unsigned int g_dma_buffer2[9];
+
+unsigned int guest_dma_alignment(void)
+{
+    g_pad_a[0] = g_pad_b[0] = 1;
+    return ((unsigned int)g_dma_buffer | (unsigned int)g_dma_buffer2) & 31u;
+}

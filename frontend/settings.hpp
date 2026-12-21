@@ -8,7 +8,16 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+// The Windows C runtime names these differently; callers keep the POSIX names.
+#include <process.h>
+inline int setenv(const char* name,const char* value,int overwrite) {
+  if(!overwrite && std::getenv(name))return 0;
+  return _putenv_s(name,value);
+}
+#else
 #include <unistd.h>
+#endif
 namespace xd {
 namespace fs = std::filesystem;
 inline std::string trim(std::string s) {
@@ -113,6 +122,9 @@ struct Settings {
 #endif
   int scale=1, anisotropy=-1, volume=100, speed=0, framerate=0;
   bool fullscreen=false, fps=true, vsync=true, textures=false, widescreen=false, auto_controls=true;
+  // Which game Play starts: 0 the recompiled game (default), 1 the native source
+  // port preview. msaa (1, 2, 4 or 8) applies to the native port only.
+  int backend_kind=0, msaa=1;
   struct Option {const char* key;int value,lo,hi;};
   std::vector<Option> options={
     {"BattleSpeed",0,0,2},{"TextSpeed",0,0,2},{"SkipLogos",0,0,1},
@@ -155,6 +167,8 @@ struct Settings {
     s.textures=gfx.get("Settings","HiresTextures","False")=="True";
     s.framerate=own.number("Launcher","Framerate",0,0,1);
     s.widescreen=own.get("Launcher","Widescreen","False")=="True";
+    s.backend_kind=own.get("Launcher","Backend","Recomp")=="Native"?1:0;
+    s.msaa=own.number("Launcher","NativeMsaa",1,1,8);if(s.msaa&(s.msaa-1))s.msaa=1;
     s.volume=main.number("DSP","Volume",100,0,100);
     auto speed=main.get("Core","EmulationSpeed","1.0");
     s.speed=speed=="1.5"?1:speed=="2.0"?2:0;
@@ -178,6 +192,8 @@ struct Settings {
     own.set("Launcher","Framerate",std::to_string(framerate));
     own.set("Launcher","Controls",auto_controls?"Automatic":"Custom");
     own.set("Launcher","Widescreen",widescreen?"True":"False");
+    own.set("Launcher","Backend",backend_kind==1?"Native":"Recomp");
+    own.set("Launcher","NativeMsaa",std::to_string(msaa));
     own.set("Launcher","Renderer",backend); own.set("Launcher","Scale",std::to_string(scale));
     front.set("Video","resolution",std::to_string(640*scale)+"x"+std::to_string(528*scale));
     // Upstream's frontend parser accepts Vulkan/OGL only. The selected Metal
@@ -201,4 +217,29 @@ struct Settings {
     gfx.save();main.save();game.save();front.save();own.save();
   }
 };
+// Play options for the native source port preview (port/src/host/options.cpp).
+// The port rejects unknown keys, so only keys it accepts are written. Shared
+// options come from the recomp settings: framerate, widescreen, fullscreen,
+// scale (as internal resolution, N x 640x480) and anisotropy. Paths are absolute
+// so the result does not depend on the port's working directory. Nothing here
+// touches Dolphin configuration.
+inline std::string native_ini(const Settings& s,const fs::path& disc,const fs::path& card) {
+  for(const auto& path:{disc,card})
+    if(path.empty() || path.string().find_first_of("\r\n")!=std::string::npos)
+      throw std::runtime_error("Unusable path for the native port: "+path.string());
+  auto on=[](bool v){return std::string(v?"on":"off");};
+  std::string out=std::string("# Written by Galeforce ")+SettingsVersion+" each time Play starts the native port.\n"
+    "# Edits here are replaced; change these options in Galeforce.\n";
+  out+="fps60 = "+on(s.framerate==1)+"\n";
+  out+="widescreen = "+on(s.widescreen)+"\n";
+  out+="fullscreen = "+on(s.fullscreen)+"\n";
+  int msaa=s.msaa;if(msaa<1 || msaa>8 || (msaa&(msaa-1)))msaa=1;
+  out+="msaa = "+std::to_string(msaa)+"\n";
+  // The recomp's Dolphin levels 0-4 are 1x-16x; "game default" (-1) keeps the port's own default.
+  if(s.anisotropy>=0)out+="anisotropy = "+std::to_string(1<<std::clamp(s.anisotropy,0,4))+"\n";
+  out+="internal_scale = "+std::to_string(std::clamp(s.scale,1,6))+"\n";
+  out+="disc = "+fs::absolute(disc).string()+"\n";
+  out+="card_a = "+fs::absolute(card).string()+"\n";
+  return out;
+}
 }

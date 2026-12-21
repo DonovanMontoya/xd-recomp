@@ -1,0 +1,1569 @@
+diff --git a/extern/musyx/src/musyx/runtime/hw_dolphin.c b/extern/musyx/src/musyx/runtime/hw_dolphin.c
+index 6748ee0..46bce10 100644
+--- a/extern/musyx/src/musyx/runtime/hw_dolphin.c
++++ b/extern/musyx/src/musyx/runtime/hw_dolphin.c
+@@ -132,7 +132,11 @@ void *salAiGetDest() {
+   return (void *)((u8 *)salAIBufferBase + index * DMA_BUFFER_LEN);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++u32 salInitDsp(u32 unused) {
++#else
+ u32 salInitDsp() {
++#endif
+   u8 _[8];
+   dsp_task.iram_mmem_addr = (u16 *)dspSlave;
+   dsp_task.iram_length = dspSlaveLength;
+diff --git a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/va_list b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/va_list
+index 04a8cfe..224556a 100644
+--- a/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/va_list
++++ b/include/PowerPC_EABI_Support/MSL_C/MSL_Common/Include/va_list
+@@ -13,7 +13,12 @@ typedef struct __va_list_struct {
+     char* reg_save_area;
+ } _va_list_struct;
+ 
++#ifdef XD_GUEST_MODEL
++// Clang's PowerPC va_list has this layout; its builtins implement it.
++typedef __builtin_va_list __va_list;
++#else
+ typedef _va_list_struct __va_list[1];
++#endif
+ 
+ void* __va_arg(_va_list_struct*, int);
+ 
+@@ -25,15 +30,24 @@ void* __va_arg(_va_list_struct*, int);
+ // from defined-string in mwcceppc.exe:
+ // __builtin_va_info: initialize the __va_list_struct
+ // _var_arg_typeof: convert type to integer for __va_arg
++#ifdef XD_GUEST_MODEL
++#define __va_start(list, fmt) __builtin_va_start(list, fmt)
++#define __va_arg(list, type) __builtin_va_arg(list, type)
++#else
+ #define __va_start(list, fmt) __builtin_va_info(&list)
+ #define __va_arg(list, type) (*((type*)__va_arg(list, _var_arg_typeof(type))))
++#endif
+ #define va_start __va_start
+ #define va_arg __va_arg
+ #define va_end __va_end
+ #define va_list __va_list
+ #define __va_end(list) ((void)0)
+ 
++#ifdef XD_GUEST_MODEL
++#define __va_copy(a, b) __builtin_va_copy(a, b)
++#else
+ #define __va_copy(a, b) (*(a) = *(b))
++#endif
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/include/dolphin/os/OSFastCast.h b/include/dolphin/os/OSFastCast.h
+index d2ee498..320aa1d 100644
+--- a/include/dolphin/os/OSFastCast.h
++++ b/include/dolphin/os/OSFastCast.h
+@@ -113,6 +113,45 @@ static inline void __OSf32tos16x2_q6(register f32* in, register s16* out) {
+     }
+ }
+ 
++static inline void OSf32tou8(f32* in, volatile u8* out) { *out = __OSf32tou8(*in); }
++static inline void OSf32tou16(f32* in, volatile u16* out) { *out = __OSf32tou16(*in); }
++static inline void OSf32tos8(f32* in, volatile s8* out) { *out = __OSf32tos8(*in); }
++static inline void OSf32tos16(f32* in, volatile s16* out) { *out = __OSf32tos16(*in); }
++#elif defined(XD_GUEST_MODEL)
++// Paired-single quantized loads and stores in C. A quantized store scales by
++// 2^scale, saturates to the integer type's range and truncates toward zero, as
++// psq_st does; a load converts and scales by 2^-scale.
++static inline void OSInitFastCast(void) {}
++
++#define __OS_FASTCAST_STORE(name, type, lo, hi, scale)                           \
++    static inline type name(f32 in) {                                            \
++        f32 v = in * (f32)(1 << (scale));                                        \
++        if (!(v > (f32)(lo))) return (type)(lo);                                 \
++        if (v >= (f32)(hi)) return (type)(hi);                                   \
++        return (type)v;                                                          \
++    }
++__OS_FASTCAST_STORE(__OSf32tou8, u8, 0, 255, 0)
++__OS_FASTCAST_STORE(__OSf32tou16, u16, 0, 65535, 0)
++__OS_FASTCAST_STORE(__OSf32tos8, s8, -128, 127, 0)
++__OS_FASTCAST_STORE(__OSf32tos16, s16, -32768, 32767, 0)
++// GQR6 is configured by the game as s16 with scale 6 (GSmathInit: 0x06070607).
++__OS_FASTCAST_STORE(__OSf32tos16_q6, s16, -32768, 32767, 6)
++#undef __OS_FASTCAST_STORE
++
++static inline f32 __OSu8tof32(u8* in) { return (f32)*in; }
++static inline f32 __OSu16tof32(u16* in) { return (f32)*in; }
++static inline f32 __OSs8tof32(s8* in) { return (f32)*in; }
++static inline f32 __OSs16tof32(s16* in) { return (f32)*in; }
++
++static inline void __OSf32tos16x2_q6(f32* in, s16* out) {
++    out[0] = __OSf32tos16_q6(in[0]);
++    out[1] = __OSf32tos16_q6(in[1]);
++}
++
++static inline void OSu8tof32(u8* in, volatile f32* out) { *out = __OSu8tof32(in); }
++static inline void OSu16tof32(u16* in, volatile f32* out) { *out = __OSu16tof32(in); }
++static inline void OSs8tof32(s8* in, volatile f32* out) { *out = __OSs8tof32(in); }
++static inline void OSs16tof32(s16* in, volatile f32* out) { *out = __OSs16tof32(in); }
+ static inline void OSf32tou8(f32* in, volatile u8* out) { *out = __OSf32tou8(*in); }
+ static inline void OSf32tou16(f32* in, volatile u16* out) { *out = __OSf32tou16(*in); }
+ static inline void OSf32tos8(f32* in, volatile s8* out) { *out = __OSf32tos8(*in); }
+diff --git a/src/dolphin/mtx/mtx.c b/src/dolphin/mtx/mtx.c
+index 66b850f..312da3a 100644
+--- a/src/dolphin/mtx/mtx.c
++++ b/src/dolphin/mtx/mtx.c
+@@ -23,6 +23,10 @@ void C_MTXIdentity(Mtx m) {
+     m[2][3] = 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXIdentity(Mtx m) { C_MTXIdentity(m); }
++#else
+ void PSMTXIdentity(register Mtx m) {
+     register f32 c_zero = 0.0f;
+     register f32 c_one = 1.0f;
+@@ -40,6 +44,7 @@ void PSMTXIdentity(register Mtx m) {
+         psq_st c_10, 40(m), 0, 0
+     }
+ }
++#endif
+ 
+ void C_MTXCopy(const Mtx src, Mtx dst) {
+     ASSERTMSGLINE(250, src, "MTXCopy():  NULL MtxPtr 'src' ");
+@@ -60,6 +65,10 @@ void C_MTXCopy(const Mtx src, Mtx dst) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXCopy(const Mtx src, Mtx dst) { C_MTXCopy(src, dst); }
++#else
+ asm void PSMTXCopy(const register Mtx src, register Mtx dst) {
+     psq_l f0, 0(src), 0, 0
+     psq_st f0, 0(dst), 0, 0
+@@ -74,6 +83,7 @@ asm void PSMTXCopy(const register Mtx src, register Mtx dst) {
+     psq_l f5, 40(src), 0, 0
+     psq_st f5, 40(dst), 0, 0
+ }
++#endif
+ 
+ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+     Mtx mTmp;
+@@ -109,6 +119,10 @@ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXConcat(const Mtx a, const Mtx b, Mtx ab) { C_MTXConcat(a, b, ab); }
++#else
+ asm void PSMTXConcat(const register Mtx a, const register Mtx b, register Mtx ab) {
+     nofralloc
+     stwu r1, -64(r1)
+@@ -163,6 +177,7 @@ asm void PSMTXConcat(const register Mtx a, const register Mtx b, register Mtx ab
+     addi r1, r1, 64
+     blr
+ }
++#endif
+ 
+ void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) {
+     u32 i;
+@@ -184,6 +199,10 @@ void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count)
+ #pragma optimization_level 1
+ // This function will not compile at optimization level 0
+ #endif
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) { C_MTXConcatArray(a, srcBase, dstBase, count); }
++#else
+ void PSMTXConcatArray(const register Mtx a, const register Mtx* srcBase, register Mtx* dstBase, register u32 count) {
+     register f32 va0, va1, va2, va3, va4, va5;
+     register f32 vb0, vb1, vb2, vb3, vb4, vb5;
+@@ -273,6 +292,7 @@ void PSMTXConcatArray(const register Mtx a, const register Mtx* srcBase, registe
+         psq_st vd5, 40(dstBase), 0, 0;
+     }
+ }
++#endif
+ #if DEBUG
+ #pragma pop
+ #endif
+@@ -307,6 +327,10 @@ void C_MTXTranspose(const Mtx src, Mtx xPose) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXTranspose(const Mtx src, Mtx xPose) { C_MTXTranspose(src, xPose); }
++#else
+ void PSMTXTranspose(const register Mtx src, register Mtx xPose) {
+     register f32 c_zero = 0;
+     register f32 row0a;
+@@ -342,6 +366,7 @@ void PSMTXTranspose(const register Mtx src, register Mtx xPose) {
+     }
+     xPose[2][2] = row0b;
+ }
++#endif
+ 
+ u32 C_MTXInverse(const Mtx src, Mtx inv) {
+     Mtx mTmp;
+@@ -388,6 +413,10 @@ u32 C_MTXInverse(const Mtx src, Mtx inv) {
+     return 1;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++u32 PSMTXInverse(const Mtx src, Mtx inv) { return C_MTXInverse(src, inv); }
++#else
+ asm u32 PSMTXInverse(const register Mtx src, register Mtx inv) {
+     psq_l f0, 0(src), 1, 0
+     psq_l f1, 4(src), 0, 0
+@@ -452,6 +481,7 @@ skip_return:
+     li r3, 1
+     psq_st f7, 44(inv), 1, 0
+ }
++#endif
+ 
+ u32 C_MTXInvXpose(const Mtx src, Mtx invX) {
+     Mtx mTmp;
+@@ -498,6 +528,10 @@ u32 C_MTXInvXpose(const Mtx src, Mtx invX) {
+     return 1;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++u32 PSMTXInvXpose(const Mtx src, Mtx invX) { return C_MTXInvXpose(src, invX); }
++#else
+ asm u32 PSMTXInvXpose(const register Mtx src, register Mtx invX) {
+ 	psq_l f0, 0(src), 1, 0
+ 	psq_l f1, 4(src), 0, 0
+@@ -550,6 +584,7 @@ skip_return:
+     psq_st f9, 24(invX), 1, 0
+ 	psq_st f8, 40(invX), 1, 0
+ }
++#endif
+ 
+ void C_MTXRotRad(Mtx m, char axis, f32 rad) {
+     f32 sinA;
+@@ -561,12 +596,17 @@ void C_MTXRotRad(Mtx m, char axis, f32 rad) {
+     C_MTXRotTrig(m, axis, sinA, cosA);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXRotRad(Mtx m, char axis, f32 rad) { C_MTXRotRad(m, axis, rad); }
++#else
+ void PSMTXRotRad(Mtx m, char axis, f32 rad) {
+     f32 sinA, cosA;
+     sinA = sinf(rad);
+     cosA = cosf(rad);
+     PSMTXRotTrig(m, axis, sinA, cosA);
+ }
++#endif
+ 
+ void C_MTXRotTrig(Mtx m, char axis, f32 sinA, f32 cosA) {
+     ASSERTMSGLINE(1502, m, "MTXRotTrig():  NULL MtxPtr 'm' ");
+@@ -622,6 +662,10 @@ void C_MTXRotTrig(Mtx m, char axis, f32 sinA, f32 cosA) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXRotTrig(Mtx m, char axis, f32 sinA, f32 cosA) { C_MTXRotTrig(m, axis, sinA, cosA); }
++#else
+ void PSMTXRotTrig(register Mtx m, register char axis, register f32 sinA, register f32 cosA) {
+     register f32 fc0, fc1, nsinA;
+     register f32 fw0, fw1, fw2, fw3;
+@@ -684,7 +728,11 @@ void PSMTXRotTrig(register Mtx m, register char axis, register f32 sinA, registe
+ 	_end:
+ 	}
+ }
++#endif
+ 
++#ifdef XD_GUEST_MODEL
++// Only the paired-single PSMTXRotAxisRad used this helper.
++#else
+ static void __PSMTXRotAxisRadInternal(register Mtx m, const register Vec* axis, register f32 sT, register f32 cT) {
+     register f32 tT, fc0;
+     register f32 tmp0, tmp1, tmp2, tmp3, tmp4;
+@@ -736,7 +784,12 @@ static void __PSMTXRotAxisRadInternal(register Mtx m, const register Vec* axis,
+         psq_st tmp5, 40(m), 0, 0;
+     }
+ }
++#endif
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXRotAxisRad(Mtx m, const Vec* axis, f32 rad) { C_MTXRotAxisRad(m, axis, rad); }
++#else
+ void PSMTXRotAxisRad(Mtx m, const Vec* axis, f32 rad) {
+     f32 sinT, cosT;
+ 
+@@ -745,6 +798,7 @@ void PSMTXRotAxisRad(Mtx m, const Vec* axis, f32 rad) {
+ 
+     __PSMTXRotAxisRadInternal(m, axis, sinT, cosT);
+ }
++#endif
+ 
+ void C_MTXRotAxisRad(Mtx m, const Vec* axis, f32 rad) {
+     Vec vN;
+@@ -801,6 +855,10 @@ void C_MTXTrans(Mtx m, f32 xT, f32 yT, f32 zT) {
+     m[2][3] = zT;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXTrans(Mtx m, f32 xT, f32 yT, f32 zT) { C_MTXTrans(m, xT, yT, zT); }
++#else
+ void PSMTXTrans(register Mtx m, register f32 xT, register f32 yT, register f32 zT) {
+     register f32 c0 = 0.0f;
+     register f32 c1 = 1.0f;
+@@ -818,6 +876,7 @@ void PSMTXTrans(register Mtx m, register f32 xT, register f32 yT, register f32 z
+ 		stfs c1, 0(m)
+ 	}
+ }
++#endif
+ 
+ void C_MTXTransApply(const Mtx src, Mtx dst, f32 xT, f32 yT, f32 zT) {
+     ASSERTMSGLINE(1933, src, "MTXTransApply(): NULL MtxPtr 'src' ");
+@@ -840,6 +899,10 @@ void C_MTXTransApply(const Mtx src, Mtx dst, f32 xT, f32 yT, f32 zT) {
+     dst[2][3] = (src[2][3] + zT);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXTransApply(const Mtx src, Mtx dst, f32 xT, f32 yT, f32 zT) { C_MTXTransApply(src, dst, xT, yT, zT); }
++#else
+ asm void PSMTXTransApply(const register Mtx src, register Mtx dst, register f32 xT, register f32 yT, register f32 zT) {
+     nofralloc
+     psq_l fp4, 0(src), 0, 0
+@@ -862,6 +925,7 @@ asm void PSMTXTransApply(const register Mtx src, register Mtx dst, register f32
+     psq_st fp8, 40(dst), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTXScale(Mtx m, f32 xS, f32 yS, f32 zS) {
+     ASSERTMSGLINE(2008, m, "MTXScale():  NULL MtxPtr 'm' ");
+@@ -879,6 +943,10 @@ void C_MTXScale(Mtx m, f32 xS, f32 yS, f32 zS) {
+     m[2][3] = 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXScale(Mtx m, f32 xS, f32 yS, f32 zS) { C_MTXScale(m, xS, yS, zS); }
++#else
+ void PSMTXScale(register Mtx m, register f32 xS, register f32 yS, register f32 zS) {
+     register f32 c0 = 0.0f;
+ 
+@@ -893,6 +961,7 @@ void PSMTXScale(register Mtx m, register f32 xS, register f32 yS, register f32 z
+ 		stfs c0, 44(m)
+ 	}
+ }
++#endif
+ 
+ void C_MTXScaleApply(const Mtx src, Mtx dst, f32 xS, f32 yS, f32 zS) {
+     ASSERTMSGLINE(2070, src, "MTXScaleApply(): NULL MtxPtr 'src' ");
+@@ -911,6 +980,10 @@ void C_MTXScaleApply(const Mtx src, Mtx dst, f32 xS, f32 yS, f32 zS) {
+     dst[2][3] = (src[2][3] * zS);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXScaleApply(const Mtx src, Mtx dst, f32 xS, f32 yS, f32 zS) { C_MTXScaleApply(src, dst, xS, yS, zS); }
++#else
+ asm void PSMTXScaleApply(const register Mtx src, register Mtx dst, register f32 xS, register f32 yS, register f32 zS) {
+     nofralloc
+     frsp xS, xS
+@@ -936,6 +1009,7 @@ asm void PSMTXScaleApply(const register Mtx src, register Mtx dst, register f32
+     psq_st fp2, 40(dst), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTXQuat(Mtx m, const Quaternion* q) {
+     f32 s;
+@@ -982,6 +1056,10 @@ void C_MTXQuat(Mtx m, const Quaternion* q) {
+     m[2][3] = 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXQuat(Mtx m, const Quaternion* q) { C_MTXQuat(m, q); }
++#else
+ void PSMTXQuat(register Mtx m, const register Quaternion* q) {
+     register f32 c_zero, c_one, c_two, scale;
+     register f32 tmp0, tmp1, tmp2, tmp3, tmp4;
+@@ -1030,6 +1108,7 @@ void PSMTXQuat(register Mtx m, const register Quaternion* q) {
+         psq_st tmp9, 32(m), 0, 0
+ 	}
+ }
++#endif
+ 
+ void C_MTXReflect(Mtx m, const Vec* p, const Vec* n) {
+     f32 vxy;
+@@ -1055,6 +1134,10 @@ void C_MTXReflect(Mtx m, const Vec* p, const Vec* n) {
+     m[2][3] = (pdotn * n->z);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXReflect(Mtx m, const Vec* p, const Vec* n) { C_MTXReflect(m, p, n); }
++#else
+ void PSMTXReflect(register Mtx m, const register Vec* p, const register Vec* n) {
+     register f32 c_one;
+     register f32 vn_xy, vn_z1;
+@@ -1094,6 +1177,7 @@ void PSMTXReflect(register Mtx m, const register Vec* p, const register Vec* n)
+         psq_st tmp6, 0x28(m), 0, 0
+     }
+ }
++#endif
+ 
+ void C_MTXLookAt(Mtx m, const Point3d* camPos, const Vec* camUp, const Point3d* target) {
+     Vec vLook;
+diff --git a/src/dolphin/mtx/mtx44.c b/src/dolphin/mtx/mtx44.c
+index 48a9712..b7dbc59 100644
+--- a/src/dolphin/mtx/mtx44.c
++++ b/src/dolphin/mtx/mtx44.c
+@@ -112,6 +112,10 @@ void C_MTX44Identity(Mtx44 m) {
+     m[3][3] = 1.0f;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Identity(Mtx44 m) { C_MTX44Identity(m); }
++#else
+ void PSMTX44Identity(register Mtx44 m) {
+     register f32 c1 = 1.0f;
+     register f32 c0 = 0.0f;
+@@ -129,6 +133,7 @@ void PSMTX44Identity(register Mtx44 m) {
+         stfs c1, 0x3c(m)
+     }
+ }
++#endif
+ 
+ void C_MTX44Copy(const Mtx44 src, Mtx44 dst) {
+     ASSERTMSGLINE(382, src != 0, "MTX44Copy():  NULL Mtx44Ptr 'src' ");
+@@ -154,6 +159,10 @@ void C_MTX44Copy(const Mtx44 src, Mtx44 dst) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Copy(const Mtx44 src, Mtx44 dst) { C_MTX44Copy(src, dst); }
++#else
+ asm void PSMTX44Copy(const register Mtx44 src, register Mtx44 dst) {
+     nofralloc
+     psq_l f1, 0x0(src), 0, 0
+@@ -174,6 +183,7 @@ asm void PSMTX44Copy(const register Mtx44 src, register Mtx44 dst) {
+     psq_st f1, 0x38(dst), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTX44Concat(const Mtx44 a, const Mtx44 b, Mtx44 ab) {
+     Mtx44 mTmp;
+@@ -214,6 +224,10 @@ void C_MTX44Concat(const Mtx44 a, const Mtx44 b, Mtx44 ab) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Concat(const Mtx44 a, const Mtx44 b, Mtx44 ab) { C_MTX44Concat(a, b, ab); }
++#else
+ asm void PSMTX44Concat(const register Mtx44 a, const register Mtx44 b, register Mtx44 ab) {
+     nofralloc
+     psq_l f0, 0x0(a), 0, 0
+@@ -282,6 +296,7 @@ asm void PSMTX44Concat(const register Mtx44 a, const register Mtx44 b, register
+     psq_st f13, 0x38(ab), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTX44Transpose(const Mtx44 src, Mtx44 xPose) {
+     Mtx44 mTmp;
+@@ -318,6 +333,10 @@ void C_MTX44Transpose(const Mtx44 src, Mtx44 xPose) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Transpose(const Mtx44 src, Mtx44 xPose) { C_MTX44Transpose(src, xPose); }
++#else
+ asm void PSMTX44Transpose(const register Mtx44 src, register Mtx44 xPose) {
+     nofralloc
+     psq_l f0, 0x0(src), 0, 0
+@@ -346,6 +365,7 @@ asm void PSMTX44Transpose(const register Mtx44 src, register Mtx44 xPose) {
+     psq_st f5, 0x38(xPose), 0, 0
+     blr
+ }
++#endif
+ 
+ #define SWAP(a, b) \
+     {              \
+@@ -438,6 +458,10 @@ void C_MTX44Trans(Mtx44 m, f32 xT, f32 yT, f32 zT) {
+     m[3][3] = 1.0f;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Trans(Mtx44 m, f32 xT, f32 yT, f32 zT) { C_MTX44Trans(m, xT, yT, zT); }
++#else
+ void PSMTX44Trans(register Mtx44 m, register f32 xT, register f32 yT, register f32 zT) {
+     register f32 c_zero = 0.0f;
+     register f32 c_one = 1.0f;
+@@ -458,6 +482,7 @@ void PSMTX44Trans(register Mtx44 m, register f32 xT, register f32 yT, register f
+         psq_st c_01, 0x38(m), 0, 0
+     }
+ }
++#endif
+ 
+ void C_MTX44TransApply(const Mtx44 src, Mtx44 dst, f32 xT, f32 yT, f32 zT) {
+     ASSERTMSGLINE(899, src, "MTX44TransApply(): NULL Mtx44Ptr 'src' ");
+@@ -488,6 +513,10 @@ void C_MTX44TransApply(const Mtx44 src, Mtx44 dst, f32 xT, f32 yT, f32 zT) {
+     dst[2][3] = (src[2][3] + zT);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44TransApply(const Mtx44 src, Mtx44 dst, f32 xT, f32 yT, f32 zT) { C_MTX44TransApply(src, dst, xT, yT, zT); }
++#else
+ asm void PSMTX44TransApply(const register Mtx44 src, register Mtx44 dst, register f32 xT, register f32 yT, register f32 zT) {
+     nofralloc
+     psq_l f4, 0x0(src), 0, 0
+@@ -514,6 +543,7 @@ asm void PSMTX44TransApply(const register Mtx44 src, register Mtx44 dst, registe
+     psq_st f6, 0x38(dst), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTX44Scale(Mtx44 m, f32 xS, f32 yS, f32 zS) {
+     ASSERTMSGLINE(976, m, "MTX44Scale():  NULL Mtx44Ptr 'm' ");
+@@ -538,6 +568,10 @@ void C_MTX44Scale(Mtx44 m, f32 xS, f32 yS, f32 zS) {
+     m[3][3] = 1.0f;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44Scale(Mtx44 m, f32 xS, f32 yS, f32 zS) { C_MTX44Scale(m, xS, yS, zS); }
++#else
+ void PSMTX44Scale(register Mtx44 m, register f32 xS, register f32 yS, register f32 zS) {
+     register f32 c_zero = 0.0f;
+     register f32 c_one = 1.0f;
+@@ -555,6 +589,7 @@ void PSMTX44Scale(register Mtx44 m, register f32 xS, register f32 yS, register f
+         stfs c_one, 0x3c(m)
+     }
+ }
++#endif
+ 
+ void C_MTX44ScaleApply(const Mtx44 src, Mtx44 dst, f32 xS, f32 yS, f32 zS) {
+     ASSERTMSGLINE(1036, src, "MTX44ScaleApply(): NULL Mtx44Ptr 'src' ");
+@@ -581,6 +616,10 @@ void C_MTX44ScaleApply(const Mtx44 src, Mtx44 dst, f32 xS, f32 yS, f32 zS) {
+     dst[3][3] = src[3][3];
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44ScaleApply(const Mtx44 src, Mtx44 dst, f32 xS, f32 yS, f32 zS) { C_MTX44ScaleApply(src, dst, xS, yS, zS); }
++#else
+ asm void PSMTX44ScaleApply(const register Mtx44 src, register Mtx44 dst, register f32 xS, register f32 yS, register f32 zS) {
+     nofralloc
+     psq_l f4, 0x0(src), 0, 0
+@@ -610,6 +649,7 @@ asm void PSMTX44ScaleApply(const register Mtx44 src, register Mtx44 dst, registe
+     psq_st f11, 0x38(dst), 0, 0
+     blr
+ }
++#endif
+ 
+ void C_MTX44RotRad(Mtx44 m, char axis, f32 rad) {
+     f32 sinA;
+@@ -621,6 +661,10 @@ void C_MTX44RotRad(Mtx44 m, char axis, f32 rad) {
+     C_MTX44RotTrig(m, axis, sinA, cosA);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44RotRad(Mtx44 m, char axis, f32 rad) { C_MTX44RotRad(m, axis, rad); }
++#else
+ void PSMTX44RotRad(Mtx44 m, char axis, f32 rad) {
+     f32 sinA;
+     f32 cosA;
+@@ -629,6 +673,7 @@ void PSMTX44RotRad(Mtx44 m, char axis, f32 rad) {
+     cosA = cosf(rad);
+     PSMTX44RotTrig(m, axis, sinA, cosA);
+ }
++#endif
+ 
+ void C_MTX44RotTrig(Mtx44 m, char axis, f32 sinA, f32 cosA) {
+     ASSERTMSGLINE(1163, m, "MTX44RotTrig():  NULL Mtx44Ptr 'm' ");
+@@ -695,6 +740,10 @@ void C_MTX44RotTrig(Mtx44 m, char axis, f32 sinA, f32 cosA) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44RotTrig(Mtx44 m, char axis, f32 sinA, f32 cosA) { C_MTX44RotTrig(m, axis, sinA, cosA); }
++#else
+ void PSMTX44RotTrig(register Mtx44 m, register char axis, register f32 sinA, register f32 cosA) {
+     register f32 ftmp0;
+     register f32 ftmp1;
+@@ -762,6 +811,7 @@ void PSMTX44RotTrig(register Mtx44 m, register char axis, register f32 sinA, reg
+     L_00001B54:    
+     }
+ }
++#endif
+ 
+ void C_MTX44RotAxisRad(Mtx44 m, const Vec* axis, f32 rad) {
+     Vec vN;
+@@ -813,6 +863,9 @@ void C_MTX44RotAxisRad(Mtx44 m, const Vec* axis, f32 rad) {
+     m[3][3] = 1.0f;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Only the paired-single PSMTXRotAxisRad used this helper.
++#else
+ static void __PSMTX44RotAxisRadInternal(register Mtx44 m, const register Vec* axis, register f32 sT, register f32 cT) {
+     register f32 tT;
+     register f32 fc0;
+@@ -877,7 +930,12 @@ static void __PSMTX44RotAxisRadInternal(register Mtx44 m, const register Vec* ax
+         psq_st tmp5, 0x28(m), 0, 0
+     }
+ }
++#endif
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTX44RotAxisRad(Mtx44 m, const Vec* axis, f32 rad) { C_MTX44RotAxisRad(m, axis, rad); }
++#else
+ void PSMTX44RotAxisRad(Mtx44 m, const Vec* axis, f32 rad) {
+     f32 sinT, cosT;
+ 
+@@ -886,3 +944,4 @@ void PSMTX44RotAxisRad(Mtx44 m, const Vec* axis, f32 rad) {
+ 
+     __PSMTX44RotAxisRadInternal(m, axis, sinT, cosT);
+ }
++#endif
+diff --git a/src/dolphin/mtx/mtxvec.c b/src/dolphin/mtx/mtxvec.c
+index 47146ee..d4d8670 100644
+--- a/src/dolphin/mtx/mtxvec.c
++++ b/src/dolphin/mtx/mtxvec.c
+@@ -17,6 +17,10 @@ void C_MTXMultVec(const Mtx m, const Vec* src, Vec* dst) {
+     dst->z = vTmp.z;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXMultVec(const Mtx m, const Vec* src, Vec* dst) { C_MTXMultVec(m, src, dst); }
++#else
+ asm void PSMTXMultVec(const register Mtx m, const register Vec* src, register Vec* dst) {
+     nofralloc
+     psq_l f0, Vec.x(src), 0, 0
+@@ -41,6 +45,7 @@ asm void PSMTXMultVec(const register Mtx m, const register Vec* src, register Ve
+     psq_st f6, Vec.z(dst), 1, 0
+     blr
+ }
++#endif
+ 
+ void C_MTXMultVecArray(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 count) {
+     u32 i;
+@@ -63,6 +68,10 @@ void C_MTXMultVecArray(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 count)
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXMultVecArray(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 count) { C_MTXMultVecArray(m, srcBase, dstBase, count); }
++#else
+ asm void PSMTXMultVecArray(const register Mtx m, const register Vec* srcBase, register Vec* dstBase, register u32 count) {
+     nofralloc
+     psq_l f13, 0x0(m), 0, 0
+@@ -102,6 +111,7 @@ L_000003C4:
+     psq_stu f13, 0x8(dstBase), 1, 0
+     blr
+ }
++#endif
+ 
+ void C_MTXMultVecSR(const Mtx m, const Vec* src, Vec* dst) {
+     Vec vTmp;
+@@ -118,6 +128,10 @@ void C_MTXMultVecSR(const Mtx m, const Vec* src, Vec* dst) {
+     dst->z = vTmp.z;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXMultVecSR(const Mtx m, const Vec* src, Vec* dst) { C_MTXMultVecSR(m, src, dst); }
++#else
+ asm void PSMTXMultVecSR(const register Mtx m, const register Vec* src, register Vec* dst) {
+     nofralloc
+     psq_l f0, 0x0(m), 0, 0
+@@ -142,6 +156,7 @@ asm void PSMTXMultVecSR(const register Mtx m, const register Vec* src, register
+     psq_st f13, 0x8(dst), 1, 0
+     blr
+ }
++#endif
+ 
+ void C_MTXMultVecArraySR(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 count) {
+     u32 i;
+@@ -164,6 +179,10 @@ void C_MTXMultVecArraySR(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 coun
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSMTXMultVecArraySR(const Mtx m, const Vec* srcBase, Vec* dstBase, u32 count) { C_MTXMultVecArraySR(m, srcBase, dstBase, count); }
++#else
+ asm void PSMTXMultVecArraySR(const register Mtx m, const register Vec* srcBase, register Vec* dstBase, register u32 count) {
+     nofralloc
+     psq_l f13, 0x0(m), 0, 0
+@@ -202,3 +221,4 @@ L_000007D0:
+     psq_stu f13, 0x8(dstBase), 1, 0
+     blr
+ }
++#endif
+diff --git a/src/dolphin/mtx/quat.c b/src/dolphin/mtx/quat.c
+index 79687f0..6775167 100644
+--- a/src/dolphin/mtx/quat.c
++++ b/src/dolphin/mtx/quat.c
+@@ -13,6 +13,10 @@ void C_QUATAdd(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     r->w = p->w + q->w;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATAdd(const Quaternion* p, const Quaternion* q, Quaternion* r) { C_QUATAdd(p, q, r); }
++#else
+ void PSQUATAdd(const register Quaternion* p, const register Quaternion* q, register Quaternion* r) {
+     register f32 pxy, qxy, rxy, pzw, qzw, rzw;
+ 
+@@ -27,6 +31,7 @@ void PSQUATAdd(const register Quaternion* p, const register Quaternion* q, regis
+         psq_st rzw, 8(r), 0, 0
+     }
+ }
++#endif
+ 
+ void C_QUATSubtract(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     ASSERTMSGLINE(133, p, "QUATSubtract():  NULL QuaternionPtr 'p' ");
+@@ -39,6 +44,10 @@ void C_QUATSubtract(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     r->w = p->w - q->w;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATSubtract(const Quaternion* p, const Quaternion* q, Quaternion* r) { C_QUATSubtract(p, q, r); }
++#else
+ void PSQUATSubtract(const register Quaternion* p, const register Quaternion* q, register Quaternion* r) {
+     register f32 pxy, qxy, rxy, pzw, qzw, rzw;
+ 
+@@ -53,6 +62,7 @@ void PSQUATSubtract(const register Quaternion* p, const register Quaternion* q,
+         psq_st rzw, 8(r), 0, 0
+     }
+ }
++#endif
+ 
+ void C_QUATMultiply(const Quaternion* p, const Quaternion* q, Quaternion* pq) {
+     Quaternion* r;
+@@ -78,6 +88,10 @@ void C_QUATMultiply(const Quaternion* p, const Quaternion* q, Quaternion* pq) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATMultiply(const Quaternion* p, const Quaternion* q, Quaternion* pq) { C_QUATMultiply(p, q, pq); }
++#else
+ void PSQUATMultiply(const register Quaternion* p, const register Quaternion* q, register Quaternion* pq) {
+     register f32 pxy, pzw;
+     register f32 qxy, qzw;
+@@ -110,6 +124,7 @@ void PSQUATMultiply(const register Quaternion* p, const register Quaternion* q,
+         psq_st rzw, 0x8(pq), 0, 0
+     }
+ }
++#endif
+ 
+ void C_QUATScale(const Quaternion* q, Quaternion* r, f32 scale) {
+     ASSERTMSGLINE(306, q, "QUATScale():  NULL QuaternionPtr 'q' ");
+@@ -121,6 +136,10 @@ void C_QUATScale(const Quaternion* q, Quaternion* r, f32 scale) {
+     r->w = q->w * scale;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATScale(const Quaternion* q, Quaternion* r, f32 scale) { C_QUATScale(q, r, scale); }
++#else
+ void PSQUATScale(const register Quaternion* q, register Quaternion* r, register f32 scale) {
+     register f32 rxy, rzw;
+     
+@@ -133,6 +152,7 @@ void PSQUATScale(const register Quaternion* q, register Quaternion* r, register
+         psq_st rzw, 8(r), 0, 0
+     }
+ }
++#endif
+ 
+ f32 C_QUATDotProduct(const Quaternion* p, const Quaternion* q) {
+     ASSERTMSGLINE(357, p, "QUATDotProduct():  NULL QuaternionPtr 'p' ");
+@@ -141,6 +161,10 @@ f32 C_QUATDotProduct(const Quaternion* p, const Quaternion* q) {
+     return (q->x * p->x) + (q->y * p->y) + (q->z * p->z) + (q->w * p->w);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSQUATDotProduct(const Quaternion* p, const Quaternion* q) { return C_QUATDotProduct(p, q); }
++#else
+ f32 PSQUATDotProduct(const register Quaternion* p, const register Quaternion* q) {
+     register f32 pxy, pzw, qxy, qzw, dp;
+ 
+@@ -156,6 +180,7 @@ f32 PSQUATDotProduct(const register Quaternion* p, const register Quaternion* q)
+ 
+     return dp;
+ }
++#endif
+ 
+ void C_QUATNormalize(const Quaternion* src, Quaternion* unit) {
+     f32 mag;
+@@ -175,6 +200,10 @@ void C_QUATNormalize(const Quaternion* src, Quaternion* unit) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATNormalize(const Quaternion* src, Quaternion* unit) { C_QUATNormalize(src, unit); }
++#else
+ void PSQUATNormalize(const register Quaternion* src, register Quaternion* unit) {
+     register f32 sxy, szw;
+     register f32 mag, rsqmag;
+@@ -206,6 +235,7 @@ void PSQUATNormalize(const register Quaternion* src, register Quaternion* unit)
+         psq_st szw, 0x8(unit), 0, 0
+     }
+ }
++#endif
+ 
+ void C_QUATInverse(const Quaternion* src, Quaternion* inv) {
+     f32 mag, norminv;
+@@ -224,6 +254,10 @@ void C_QUATInverse(const Quaternion* src, Quaternion* inv) {
+     inv->w =  src->w * norminv;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATInverse(const Quaternion* src, Quaternion* inv) { C_QUATInverse(src, inv); }
++#else
+ void PSQUATInverse(const register Quaternion* src, register Quaternion* inv) {
+     register f32 sxy, szw;
+     register f32 izz, iww;
+@@ -261,6 +295,7 @@ void PSQUATInverse(const register Quaternion* src, register Quaternion* inv) {
+         psq_st izz, 0x8(inv), 1, 0
+     }
+ }
++#endif
+ 
+ void C_QUATDivide(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     Quaternion qtmp;
+@@ -272,12 +307,17 @@ void C_QUATDivide(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     C_QUATMultiply(&qtmp, p, r);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSQUATDivide(const Quaternion* p, const Quaternion* q, Quaternion* r) { C_QUATDivide(p, q, r); }
++#else
+ void PSQUATDivide(const Quaternion* p, const Quaternion* q, Quaternion* r) {
+     Quaternion qtmp;
+ 
+     PSQUATInverse(q, &qtmp);
+     PSQUATMultiply(&qtmp, p, r);
+ }
++#endif
+ 
+ void C_QUATExp(const Quaternion* q, Quaternion* r)  {
+     f32 theta, scale;
+diff --git a/src/dolphin/mtx/vec.c b/src/dolphin/mtx/vec.c
+index 994ee18..ae5ea0f 100644
+--- a/src/dolphin/mtx/vec.c
++++ b/src/dolphin/mtx/vec.c
+@@ -11,6 +11,10 @@ void C_VECAdd(const Vec* a, const Vec* b, Vec* ab) {
+     ab->z = a->z + b->z;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSVECAdd(const Vec* a, const Vec* b, Vec* ab) { C_VECAdd(a, b, ab); }
++#else
+ asm void PSVECAdd(const register Vec* a, const register Vec* b, register Vec* ab) {
+     psq_l f2, Vec.x(a), 0, 0
+     psq_l f4, Vec.x(b), 0, 0
+@@ -21,6 +25,7 @@ asm void PSVECAdd(const register Vec* a, const register Vec* b, register Vec* ab
+     ps_add f7, f3, f5
+     psq_st f7, Vec.z(ab), 1, 0
+ }
++#endif
+ 
+ void C_VECSubtract(const Vec* a, const Vec* b, Vec* a_b) {
+     ASSERTMSGLINE(177, a, "VECSubtract():  NULL VecPtr 'a' ");
+@@ -31,6 +36,10 @@ void C_VECSubtract(const Vec* a, const Vec* b, Vec* a_b) {
+     a_b->z = a->z - b->z;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSVECSubtract(const Vec* a, const Vec* b, Vec* a_b) { C_VECSubtract(a, b, a_b); }
++#else
+ asm void PSVECSubtract(const register Vec* a, const register Vec* b, register Vec* a_b) {
+     psq_l f2, Vec.x(a), 0, 0
+     psq_l f4, Vec.x(b), 0, 0
+@@ -41,6 +50,7 @@ asm void PSVECSubtract(const register Vec* a, const register Vec* b, register Ve
+     ps_sub f7, f3, f5
+     psq_st f7, Vec.z(a_b), 1, 0
+ }
++#endif
+ 
+ void C_VECScale(const Vec* src, Vec* dst, f32 scale) {
+     ASSERTMSGLINE(247, src, "VECScale():  NULL VecPtr 'src' ");
+@@ -50,6 +60,10 @@ void C_VECScale(const Vec* src, Vec* dst, f32 scale) {
+     dst->z = (src->z * scale);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSVECScale(const Vec* src, Vec* dst, f32 scale) { C_VECScale(src, dst, scale); }
++#else
+ void PSVECScale(const register Vec* src, register Vec* dst, register f32 scale) {
+     register f32 vxy, vz, rxy, rz;
+ 
+@@ -62,6 +76,7 @@ void PSVECScale(const register Vec* src, register Vec* dst, register f32 scale)
+         psq_st rz, 0x8(dst), 1, 0
+     }
+ }
++#endif
+ 
+ void C_VECNormalize(const Vec* src, Vec* unit) {
+     f32 mag;
+@@ -78,6 +93,10 @@ void C_VECNormalize(const Vec* src, Vec* unit) {
+     unit->z = src->z * mag;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSVECNormalize(const Vec* src, Vec* unit) { C_VECNormalize(src, unit); }
++#else
+ void PSVECNormalize(const register Vec* src, register Vec* unit) {
+     register float c_half = 0.5f;
+     register float c_three = 3.0f;
+@@ -107,6 +126,7 @@ void PSVECNormalize(const register Vec* src, register Vec* unit) {
+         psq_st v1_z, 0x8(unit), 1, 0
+     }
+ }
++#endif
+ 
+ f32 C_VECSquareMag(const Vec* v) {
+     f32 sqmag;
+@@ -117,6 +137,10 @@ f32 C_VECSquareMag(const Vec* v) {
+     return sqmag;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSVECSquareMag(const Vec* v) { return C_VECSquareMag(v); }
++#else
+ f32 PSVECSquareMag(const register Vec* v) {
+     register f32 vxy, vzz, sqmag;
+ 
+@@ -130,11 +154,16 @@ f32 PSVECSquareMag(const register Vec* v) {
+ 
+     return sqmag;
+ }
++#endif
+ 
+ f32 C_VECMag(const Vec* v) {
+     return sqrtf(C_VECSquareMag(v));
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSVECMag(const Vec* v) { return C_VECMag(v); }
++#else
+ f32 PSVECMag(const register Vec* v) {
+     register f32 vxy, vzz;
+     register f32 sqmag, rmag;
+@@ -168,6 +197,7 @@ f32 PSVECMag(const register Vec* v) {
+ 
+     return sqmag;
+ }
++#endif
+ 
+ f32 C_VECDotProduct(const Vec* a, const Vec* b) {
+     f32 dot;
+@@ -178,6 +208,10 @@ f32 C_VECDotProduct(const Vec* a, const Vec* b) {
+     return dot;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSVECDotProduct(const Vec* a, const Vec* b) { return C_VECDotProduct(a, b); }
++#else
+ asm f32 PSVECDotProduct(const register Vec* a, const register Vec* b) {
+     psq_l f2, Vec.y(a), 0, 0
+     psq_l f3, Vec.y(b), 0, 0
+@@ -187,6 +221,7 @@ asm f32 PSVECDotProduct(const register Vec* a, const register Vec* b) {
+     ps_madd f3, f5, f4, f2
+     ps_sum0 f1, f3, f2, f2
+ }
++#endif
+ 
+ void C_VECCrossProduct(const Vec* a, const Vec* b, Vec* axb) {
+     Vec vTmp;
+@@ -203,6 +238,10 @@ void C_VECCrossProduct(const Vec* a, const Vec* b, Vec* axb) {
+     axb->z = vTmp.z;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++void PSVECCrossProduct(const Vec* a, const Vec* b, Vec* axb) { C_VECCrossProduct(a, b, axb); }
++#else
+ asm void PSVECCrossProduct(const register Vec* a, const register Vec* b, register Vec* axb) {
+     psq_l f1, Vec.x(b), 0, 0
+     lfs f2, Vec.z(a)
+@@ -219,6 +258,7 @@ asm void PSVECCrossProduct(const register Vec* a, const register Vec* b, registe
+     ps_neg f10, f10
+     psq_st f10, Vec.y(axb), 0, 0
+ }
++#endif
+ 
+ void C_VECHalfAngle(const Vec* a, const Vec* b, Vec* half) {
+     Vec aTmp;
+@@ -279,6 +319,10 @@ f32 C_VECSquareDistance(const Vec* a, const Vec* b) {
+     return (diff.z * diff.z) + ((diff.x * diff.x) + (diff.y * diff.y));
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSVECSquareDistance(const Vec* a, const Vec* b) { return C_VECSquareDistance(a, b); }
++#else
+ f32 PSVECSquareDistance(const register Vec* a, const register Vec* b) {
+     register f32 v0yz, v1yz, v0xy, v1xy, dyz, dxy;
+     register f32 sqdist;
+@@ -297,11 +341,16 @@ f32 PSVECSquareDistance(const register Vec* a, const register Vec* b) {
+ 
+     return sqdist;
+ }
++#endif
+ 
+ f32 C_VECDistance(const Vec* a, const Vec* b) {
+     return sqrtf(C_VECSquareDistance(a, b));
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Paired-single assembly: the C version computes the same result.
++f32 PSVECDistance(const Vec* a, const Vec* b) { return C_VECDistance(a, b); }
++#else
+ f32 PSVECDistance(const register Vec* a, const register Vec* b) {
+     register f32 v0yz, v1yz, v0xy, v1xy, dyz, dxy;
+     register f32 sqdist, rdist;
+@@ -342,3 +391,4 @@ f32 PSVECDistance(const register Vec* a, const register Vec* b) {
+ 
+     return sqdist;
+ }
++#endif
+diff --git a/src/game/maximum/GSAPI/baselib/aobj.cpp b/src/game/maximum/GSAPI/baselib/aobj.cpp
+index e41a8d2..ddd106d 100644
+--- a/src/game/maximum/GSAPI/baselib/aobj.cpp
++++ b/src/game/maximum/GSAPI/baselib/aobj.cpp
+@@ -164,7 +164,18 @@ static inline void callbackForeachFunc(HSD_AObj* aobj, void* obj, HSD_Type type,
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++static inline void callbackForeachFunc(HSD_AObj* aobj, void* obj, HSD_Type type,
++                                Event func, AObj_Arg_Type arg_type,
++                                callbackArg* arg)
++{
++    callbackForeachFunc(aobj, obj, type, (void*)func, arg_type, arg);
++}
++
++static inline void FogForeachAnim(HSD_Fog* fog, HSD_TypeMask mask, Event func,
++#else
+ static inline void FogForeachAnim(HSD_Fog* fog, HSD_TypeMask mask, Event func,
++#endif
+                            AObj_Arg_Type arg_type, callbackArg* arg)
+ {
+     if (mask & FOG_MASK && fog != 0 && fog->aobj != 0) {
+diff --git a/src/game/maximum/GSAPI/baselib/debug.cpp b/src/game/maximum/GSAPI/baselib/debug.cpp
+index 3c4a99c..8124f1b 100644
+--- a/src/game/maximum/GSAPI/baselib/debug.cpp
++++ b/src/game/maximum/GSAPI/baselib/debug.cpp
+@@ -22,6 +22,9 @@ void HSD_Panic(const char* file, unsigned int line, const char* message)
+     OSPanic(file, line, message);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++static void HSD_SaveContext(void) {}
++#else
+ static asm void HSD_SaveContext(void)
+ {
+     nofralloc
+@@ -64,3 +67,4 @@ static asm void HSD_SaveContext(void)
+     sth r4, 0x1a2(r3)
+     b OSFillFPUContext
+ }
++#endif
+diff --git a/src/game/menuBattleDisk.cpp b/src/game/menuBattleDisk.cpp
+index 3678dac..5b00a11 100644
+--- a/src/game/menuBattleDisk.cpp
++++ b/src/game/menuBattleDisk.cpp
+@@ -380,7 +380,11 @@ extern "C" void menuBattleDiskMain(void)
+                 menuClose(0xEB);
+                 setBattleDiskPokemonPanelFlags();
+                 menuOpen(0x109, 0);
++#ifdef XD_GUEST_MODEL
++                s32 preview; preview = 1;
++#else
+                 s32 preview = 1;
++#endif
+                 while (preview) {
+                     GSthreadSwitch();
+                     if (windowGetKeyInfo()[2] & 0x10) {
+diff --git a/src/game/menuBingo.cpp b/src/game/menuBingo.cpp
+index 9c0a456..63f54ac 100644
+--- a/src/game/menuBingo.cpp
++++ b/src/game/menuBingo.cpp
+@@ -1402,8 +1402,13 @@ s32 menuBingoSheetBtn(tagWINDOW_WORK* w) {
+             switch (openPanel(panels, w->cursor)) {
+             case 0:
+                 gBingo.battlePending = 1;
++#ifdef XD_GUEST_MODEL
++                u8 pidx; pidx = gBingo.panel[self->panelCursor].idx;
++                u32 sel; sel = gBingo.pokemonCursor;
++#else
+                 u8 pidx = gBingo.panel[self->panelCursor].idx;
+                 u32 sel = gBingo.pokemonCursor;
++#endif
+                 bingo_bios::setStaticIdx(findPokemonOrder(sel + 1), pidx);
+                 bingo_bios::setStaticBall(gBingo.ball);
+                 stepAdvanceSe(w);
+diff --git a/src/game/menuHologram.cpp b/src/game/menuHologram.cpp
+index 9031ad3..0d857e0 100644
+--- a/src/game/menuHologram.cpp
++++ b/src/game/menuHologram.cpp
+@@ -145,7 +145,12 @@ void thisExec(CMenuGlobalState &);
+ void thisFree();
+ void thisNew();
+ 
++#ifdef XD_GUEST_MODEL
++} // namespace
+ inline s32 ModelSlot::getAnimIndex()
++#else
++inline s32 ModelSlot::getAnimIndex()
++#endif
+ {
+     s32 index;
+     if (model == 0) {
+@@ -155,6 +160,17 @@ inline s32 ModelSlot::getAnimIndex()
+     return index;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++inline void ModelSlot::setAnim(s32 index)
++{
++    if (model != 0) {
++        GSmodelSetAnimIndex(model, index);
++        GSmodelSetAnimType(model, 1);
++        GSmodelStartAnimation(model);
++    }
++}
++namespace {
++#else
+ inline void ModelSlot::setAnim(s32 index)
+ {
+     if (model != 0) {
+@@ -163,6 +179,7 @@ inline void ModelSlot::setAnim(s32 index)
+         GSmodelStartAnimation(model);
+     }
+ }
++#endif
+ 
+ void *_makeArchiveHeader(u32);
+ 
+diff --git a/src/game/menuPdaDPMonitor.cpp b/src/game/menuPdaDPMonitor.cpp
+index 9b4983a..af654fa 100644
+--- a/src/game/menuPdaDPMonitor.cpp
++++ b/src/game/menuPdaDPMonitor.cpp
+@@ -206,7 +206,11 @@ s32 menuPdaDPMCtrl(DpmWindow *arg0) {
+ DpmCursor *menuPdaDPMon(DpmCursor *arg0) {
+     DpmWork *var_r0;
+ 
++#ifdef XD_GUEST_MODEL
++    var_r0 = (DpmWork *)__nw__FUl(0x1B4);
++#else
+     var_r0 = __nw__FUl(0x1B4);
++#endif
+     if (var_r0 != 0) {
+         var_r0 = __ct__10menuPdaDPMFP6CURSOR(var_r0, arg0);
+     }
+diff --git a/src/game/menuPdaDPMonitorList.cpp b/src/game/menuPdaDPMonitorList.cpp
+index 97bb0f4..283b5a6 100644
+--- a/src/game/menuPdaDPMonitorList.cpp
++++ b/src/game/menuPdaDPMonitorList.cpp
+@@ -36,9 +36,17 @@ struct DpmSelCursor {
+ DpmSelCursor *menuPdaDPMon(CURSOR *);
+ s32 darkPokemonGetMeetNum(void);
+ void *__nwa__FUl(u32);
++#ifdef XD_GUEST_MODEL
++extern "C++" {
+ void operator delete[](void *);
+ void operator delete(void *);
+ void *operator new(u32);
++}
++#else
++void operator delete[](void *);
++void operator delete(void *);
++void *operator new(u32);
++#endif
+ void menuPdaSubScrollBar(tagWINDOW_WORK *, tagSPRITE_WORK *, s32, s32, u32, s32, s32, CURSOR *);
+ u8 winSeqCheckMove(s32);
+ s32 menuOpen(s32, s32);
+diff --git a/src/game/menuPokemonStatus.cpp b/src/game/menuPokemonStatus.cpp
+index 308ff44..8d6d6d4 100644
+--- a/src/game/menuPokemonStatus.cpp
++++ b/src/game/menuPokemonStatus.cpp
+@@ -1648,7 +1648,11 @@ extern "C" void menuPokemonStatusDrawWaza(tagWINDOW_WORK *window, tagSPRITE_WORK
+             GSmsgPrintRect(winSpriteGetLayerID(window, sprite), 0, 0, sprite->x, sprite->y, color, 0x3AF4);
+             return;
+         }
++#ifdef XD_GUEST_MODEL
++        u32 nameID; nameID = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, waza, 1, 0);
++#else
+         u32 nameID = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, waza, 1, 0);
++#endif
+         if (nameID == 0)
+             return;
+         msgctrlSetValue(0x37, (unsigned long)GSmsgGetGSchar((s32)nameID));
+@@ -1719,7 +1723,11 @@ extern "C" void menuPokemonStatusDrawWaza(tagWINDOW_WORK *window, tagSPRITE_WORK
+         case 3:
+         case 4:
+         case 7:
++#ifdef XD_GUEST_MODEL
++            u32 accuracy; accuracy = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, menuPokemonStatusGetWazaId(pokemon, (u16)_menuStatus.page), 6, 0);
++#else
+             u32 accuracy = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, menuPokemonStatusGetWazaId(pokemon, (u16)_menuStatus.page), 6, 0);
++#endif
+             if (accuracy <= 1) {
+                 GSmsgPrintRight(winSpriteGetLayerID(window, sprite), 0, 0, sprite->x, sprite->y, color, 0x3AF6);
+             } else {
+@@ -1740,7 +1748,11 @@ extern "C" void menuPokemonStatusDrawWaza(tagWINDOW_WORK *window, tagSPRITE_WORK
+         case 3:
+         case 4:
+         case 7:
++#ifdef XD_GUEST_MODEL
++            u32 power; power = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, menuPokemonStatusGetWazaId(pokemon, (u16)_menuStatus.page), 7, 0);
++#else
+             u32 power = ((s32 (*)(s32,u16,u16,s32))wazaGetStatus)(0, menuPokemonStatusGetWazaId(pokemon, (u16)_menuStatus.page), 7, 0);
++#endif
+             if (power <= 1) {
+                 GSmsgPrintRight(winSpriteGetLayerID(window, sprite), 0, 0, sprite->x, sprite->y, color, 0x3AF6);
+             } else {
+diff --git a/src/game/pxdvs/GSAPI/GScamera/GScamera.cpp b/src/game/pxdvs/GSAPI/GScamera/GScamera.cpp
+index 8f42ea8..5591879 100644
+--- a/src/game/pxdvs/GSAPI/GScamera/GScamera.cpp
++++ b/src/game/pxdvs/GSAPI/GScamera/GScamera.cpp
+@@ -162,11 +162,17 @@ static inline void cameraConcatLayerMatrix(GSgfxLayer* layer, Mtx matrix) {
+     PSMTXConcat(stack->top->matrix, matrix, stack->top->matrix);
+     stack->top->dirty |= 1;
+ }
++#ifdef XD_GUEST_MODEL
++static inline f32 cameraSigned16ToFloat(const s16* address) {
++    return (f32)*(const u16*)address;
++}
++#else
+ static inline f32 cameraSigned16ToFloat(register const s16* address) {
+     register f32 value;
+     asm { psq_l value, 0(address), 1, 3 }
+     return value;
+ }
++#endif
+ extern "C" {
+ static inline void cameraSetClippedScissor(GSgfxLayer* layer, s16 x, s16 y, s16 w, s16 h) {
+     layer->scissor[0]=x; layer->scissor[1]=y; layer->scissor[2]=w; layer->scissor[3]=h;
+diff --git a/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp b/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
+index e83f963..9e6ed80 100644
+--- a/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
++++ b/src/game/pxdvs/GSAPI/GSfsys/fsysCache.cpp
+@@ -233,7 +233,11 @@ GSfsysCache* _fsysGetNewCacheManage(u32 group, u32 identifier, u8 persistent, u8
+     return result;
+ }
+ }
++#ifdef XD_GUEST_MODEL
++static void _fsysAddCacheManage(GSfsysCache* entry) { _fsysAddTAG(entry, &_fsysCACHEManageRoot); }
++#else
+ extern "C" static void _fsysAddCacheManage(GSfsysCache* entry) { _fsysAddTAG(entry, &_fsysCACHEManageRoot); }
++#endif
+ extern "C" {
+ GSfsysARQTransfer* _fsysArq2ArqTrans(u32 request) {
+     GSfsysARQTransfer* transfer = _fsysARQTransRoot;
+diff --git a/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp b/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
+index b54c58d..d61d66c 100644
+--- a/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
++++ b/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
+@@ -29,6 +29,12 @@ static void _haltISIHandler(void);
+ static void _haltAlignmentHandler(void);
+ static void _haltProcessException(void);
+ 
++#ifdef XD_GUEST_MODEL
++static void _haltDSIHandler(void) { __xd_guest_trap("halt: DSI handler"); }
++static void _haltISIHandler(void) { __xd_guest_trap("halt: ISI handler"); }
++static void _haltAlignmentHandler(void) { __xd_guest_trap("halt: alignment handler"); }
++static void _haltProcessException(void) { __xd_guest_trap("halt: exception"); }
++#else
+ static asm void _haltDSIHandler(void)
+ {
+     nofralloc
+@@ -216,6 +222,7 @@ static asm void _haltProcessException(void)
+     ori r4, r4, _haltContext@l
+     b GSgfxHalt
+ }
++#endif
+ 
+ extern "C" {
+ 
+@@ -245,6 +252,9 @@ void GSgfxHaltInit()
+     __OSFpscrEnableBits = 16;
+     OSSetErrorHandler(16, GSgfxHalt);
+     s32 interrupts = OSDisableInterrupts();
++#ifdef XD_GUEST_MODEL
++    // No PowerPC exception vectors to patch; the OS error handlers above stay.
++#else
+     memcpy(_haltOldDSIHandler, (void *)0x80000300, 0x74);
+     memcpy(_haltOldISIHandler, (void *)0x80000400, 0x34);
+     memcpy(_haltOldAlignmentHandler, (void *)0x80000600, 0x34);
+@@ -253,6 +263,7 @@ void GSgfxHaltInit()
+     memcpy((void *)0x80000400, (void *)_haltISIHandler, 0x34);
+     memcpy((void *)0x80000600, (void *)_haltAlignmentHandler, 0x34);
+     DCFlushRange((void *)0x80000300, 0x1000);
++#endif
+     _haltHandlerInstalled = 1;
+     OSRestoreInterrupts(interrupts);
+ }
+diff --git a/src/game/pxdvs/GSAPI/GSmath/init.cpp b/src/game/pxdvs/GSAPI/GSmath/init.cpp
+index 1352b71..812d92b 100644
+--- a/src/game/pxdvs/GSAPI/GSmath/init.cpp
++++ b/src/game/pxdvs/GSAPI/GSmath/init.cpp
+@@ -9,8 +9,12 @@ extern "C" void GSmathInit() {
+     register u32 gqr6;
+ 
+     OSInitFastCast();
++#ifdef XD_GUEST_MODEL
++    gqr6 = 0x06070607; // __OSf32tos16_q6 implements this quantization.
++#else
+     gqr6 = 0x06070607;
+     asm { mtspr GQR6, gqr6 }
++#endif
+     *__hsd_rand_seed_hold = OSGetTime();
+     GSmathInitCosTable();
+ }
+diff --git a/src/game/pxdvs/GSAPI/GSmodel/GSmodel.cpp b/src/game/pxdvs/GSAPI/GSmodel/GSmodel.cpp
+index 0a3aa68..de96247 100644
+--- a/src/game/pxdvs/GSAPI/GSmodel/GSmodel.cpp
++++ b/src/game/pxdvs/GSAPI/GSmodel/GSmodel.cpp
+@@ -159,7 +159,13 @@ void modelShadowRender__FP10GSgfxLayer(GSgfxLayer*);
+ void GScameraLoadActiveCameraMatrix(s32);
+ extern s32 modelShadowLayerID;
+ }
++#ifdef XD_GUEST_MODEL
++extern "C++" {
+ template <class T> static inline T& modelLayerField(void* base, u32 offset) { return *(T*)((u8*)base + offset); }
++}
++#else
++template <class T> static inline T& modelLayerField(void* base, u32 offset) { return *(T*)((u8*)base + offset); }
++#endif
+ 
+ static inline bool modelRenderFlag(GSmodel* model, u32 flag) { return (model->flags & flag) == flag; }
+ }
+diff --git a/src/game/pxdvs/GSAPI/GSmovie/movieStream.cpp b/src/game/pxdvs/GSAPI/GSmovie/movieStream.cpp
+index 3850111..bf30bca 100644
+--- a/src/game/pxdvs/GSAPI/GSmovie/movieStream.cpp
++++ b/src/game/pxdvs/GSAPI/GSmovie/movieStream.cpp
+@@ -89,8 +89,13 @@ static inline void _movieStreamReadBlock(__GSmovieStreaming *stream, s32 state,
+     switch (state) {
+     case THP_STREAM_NEED_READ:
+         player->fetchState = THP_STREAM_READ_PENDING;
++#ifdef XD_GUEST_MODEL
++        u8 *staging; staging = player->streamBuffer;
++        u32 readIndex; readIndex = player->streamOffset;
++#else
+         u8 *staging = player->streamBuffer;
+         u32 readIndex = player->streamOffset;
++#endif
+         if ((player->loop & 1) == 0 && player->fetchPos + player->currentFrame >= player->frames) {
+             memset(staging, 0, 0x8000);
+             _movieStreamPrepareGetDataCallback(0, (void *)frameSize, (s32)stream);
+diff --git a/src/game/pxdvs/GSAPI/GSprim/text.cpp b/src/game/pxdvs/GSAPI/GSprim/text.cpp
+index 3f29f2b..b2eeb0c 100644
+--- a/src/game/pxdvs/GSAPI/GSprim/text.cpp
++++ b/src/game/pxdvs/GSAPI/GSprim/text.cpp
+@@ -106,8 +106,13 @@ static u32 _primRenderBuf(f32 x, f32 y, char *str, unsigned long len, bool emit)
+             p += 6;
+             break;
+         default: {
++#ifdef XD_GUEST_MODEL
++            const LineGlyph* glyph; glyph = _primChar2Ptr(c);
++            const LineStroke* rec; rec = glyph->strokes;
++#else
+             const LineGlyph* glyph = _primChar2Ptr(c);
+             const LineStroke* rec = glyph->strokes;
++#endif
+             count = glyph->count;
+             total += count;
+             if (emit == 1) {
+diff --git a/src/game/pxdvs/GSAPI/GSscratch/GSscratch.cpp b/src/game/pxdvs/GSAPI/GSscratch/GSscratch.cpp
+index 591a433..3e6bcc9 100644
+--- a/src/game/pxdvs/GSAPI/GSscratch/GSscratch.cpp
++++ b/src/game/pxdvs/GSAPI/GSscratch/GSscratch.cpp
+@@ -166,6 +166,28 @@ extern "C" void* GSscratchAlloc(u8 blocks, GSscratchCallback callback)
+     return 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" void GSscratchInit(u8 stackBlocks) {
++    s32 i;
++    u32 bit = 0x80000000;
++    _blockMap = 0;
++    for (i = 0; i < 32; i++) {
++        _blockTable[i].start = 0xff;
++    }
++    LCEnable();
++    _stackSize = (u32)stackBlocks << 9;
++    _scratchPadBase = (u8*)0xE0000000;
++    if (stackBlocks != 0) {
++        for (i = 0; i < stackBlocks; i++) {
++            _blockMap |= bit;
++            bit >>= 1;
++        }
++        _blockTable[0].start = 0;
++        _blockTable[0].count = stackBlocks;
++    }
++    _scratchInvalid = 0;
++}
++#else
+ extern "C" asm void GSscratchInit(u8 stackBlocks) {
+     nofralloc
+     stwu r1, -0x10(r1)
+@@ -261,3 +283,4 @@ restoreStack:
+     mtlr r0
+     blr
+ }
++#endif
+diff --git a/src/game/pxdvs/GSAPI/GSthread/GSthread.cpp b/src/game/pxdvs/GSAPI/GSthread/GSthread.cpp
+index 06eb73a..c408595 100644
+--- a/src/game/pxdvs/GSAPI/GSthread/GSthread.cpp
++++ b/src/game/pxdvs/GSAPI/GSthread/GSthread.cpp
+@@ -19,7 +19,16 @@ GSthread* threadFindUnused();
+ void GSthreadTerminate(GSthread*);
+ void GSthreadSwitch();
+ 
++#ifdef XD_GUEST_MODEL
+ static GSthreadRegState _GSthreadRegisterState;
++// Each GSthread runs on a host fiber with its own guest stack
++// (port/src/guest_threads.cpp); these replace the register save/load switch.
++void __xd_gsthread_run(GSthread* thread, u8* regState, s32 stackAdjust, void (*exitFunc)(s32));
++void __xd_gsthread_yield(void);
++void __xd_gsthread_release(GSthread* thread);
++#else
++static GSthreadRegState _GSthreadRegisterState;
++#endif
+ static GSthread* _activeThread;
+ static GSthread* _nextThread;
+ static GSthread* _threadListTop;
+@@ -34,6 +43,12 @@ static GSthreadRegState* _localRegStatePtr;
+ static GSthread* _threadList;
+ static u32 _maxThreads;
+ 
++#ifdef XD_GUEST_MODEL
++void threadLoadGPRRegisters() {}
++void threadLoadFPRRegisters() {}
++void threadSaveGPRRegisters() {}
++void threadSaveFPRRegisters() {}
++#else
+ asm void threadLoadGPRRegisters() {
+     nofralloc
+     stwu r1, -0x8(r1)
+@@ -270,6 +285,7 @@ lbl_80103474:
+     lwz r3, 0xc(r3)
+     blr
+ }
++#endif
+ 
+ void GSthreadSetName(GSthread* thread, const char* name) {
+     if (thread != 0) {
+@@ -284,6 +300,13 @@ void GSthreadSetGroupID(GSthread* thread, u32 groupId) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++void GSthreadSwitch() {
++    if (_activeThread != 0) {
++        __xd_gsthread_yield();
++    }
++}
++#else
+ asm void GSthreadSwitch() {
+     nofralloc
+     stwu r1, -0x10(r1)
+@@ -302,6 +325,7 @@ lbl_80103510:
+     addi r1, r1, 0x10
+     blr
+ }
++#endif
+ 
+ GSthread* GSthreadGetCurrentThread() {
+     return _activeThread;
+@@ -391,9 +415,16 @@ void GSthreadTerminate(GSthread* thread) {
+                 _rescan = 1;
+             }
+         } else {
++#ifdef XD_GUEST_MODEL
++            thread->running = 0;
++            thread->used = 0;
++            threadRemoveFromList(thread);
++            __xd_gsthread_release(thread);
++#else
+             thread->running = 0;
+             thread->used = 0;
+             threadRemoveFromList(thread);
++#endif
+             if (thread->stack != 0) {
+                 GSmemFreeHeap(thread->heap, thread->stack);
+                 thread->stack = 0;
+@@ -618,6 +649,14 @@ void threadExitFunc(s32 result) {
+     GSthreadSwitch();
+ }
+ 
++#ifdef XD_GUEST_MODEL
++void threadRun(GSthread* thread, u8* regState, s32 stackAdjust) {
++    _activeThread = thread;
++    thread->running = 1;
++    __xd_gsthread_run(thread, regState, stackAdjust, threadExitFunc);
++    _activeThread = 0;
++}
++#else
+ void threadRun(GSthread* thread, u8* regState, s32 stackAdjust) {
+     s32 sp;
+     _activeThread = thread;
+@@ -633,14 +672,23 @@ void threadRun(GSthread* thread, u8* regState, s32 stackAdjust) {
+     *(s32*)(regState + 4) = *(s32*)(regState + 4) - stackAdjust;
+     _activeThread = 0;
+ }
++#endif
+ 
+ void threadInitialize(GSthread* thread) {
+     u8* regState;
+     s32* stack;
++#ifdef XD_GUEST_MODEL
++    if (thread != 0) {
++        __xd_gsthread_release(thread);
++        regState = thread->regState;
++        stack = thread->stack;
++        _destRegStatePtr = regState;
++#else
+     if (thread != 0) {
+         regState = thread->regState;
+         stack = thread->stack;
+         _destRegStatePtr = regState;
++#endif
+         threadSaveGPRRegisters();
+         if (thread->usesFPU != 0) {
+             threadSaveFPRRegisters();

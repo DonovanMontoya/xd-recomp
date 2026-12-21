@@ -1,0 +1,27 @@
+diff --git a/include/game/menuHologramLayout.hpp b/include/game/menuHologramLayout.hpp
+index 30afe48..475d253 100644
+--- a/include/game/menuHologramLayout.hpp
++++ b/include/game/menuHologramLayout.hpp
+@@ -254,6 +254,11 @@ struct MetaKeyInfo {
+ 
+ class CMetaMenu {
+ public:
++#ifdef XD_GUEST_MODEL
++    /* The other menu units see these members in an 8-byte-aligned CMetaMenuBase,
++       which Clang places at 8, after its vtable pointer and 4 bytes of padding. */
++    u32 guestBaseAlign;
++#endif
+     s32 fadeTime;
+     s32 fadeState;
+     u8 sound[0x14];
+@@ -309,7 +314,10 @@ namespace {
+ 
+ class CMenuHologram : public CMetaMenu {
+ public:
++#ifndef XD_GUEST_MODEL
++    /* CMetaMenu ends at 0x334 here; the other units' CMetaMenu is 0x338 bytes. */
+     u8 reserved334[4];
++#endif
+     s32 stageIndex;
+     s32 stageIndex2;
+     CReliveStage *stage;

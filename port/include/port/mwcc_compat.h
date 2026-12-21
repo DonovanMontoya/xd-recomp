@@ -29,6 +29,19 @@ typedef __UINTPTR_TYPE__ xd_port_uintptr;
 #define TARGET_PC 1
 #endif
 
+#ifdef XD_GUEST_MODEL
+/* Host services for guest-model dialect patches (port/src). Each becomes the
+   host function xdg_<name> taking guest addresses. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Reports `what` and stops: a guest path the port cannot reach. */
+void __xd_guest_trap(const char* what);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #ifdef __cplusplus
 /* C++17 removed `register` as a storage class; MWCC-era code uses it often. */
 #define register
@@ -75,7 +88,17 @@ static inline xd_port_u32 xd_port_rlwimi(xd_port_u32 ra, xd_port_u32 rs, int sh,
 #define __fres(x) xd_port_fres(x)
 #define __sync() xd_port_sync()
 #define __dcbz(base, offset) xd_port_dcbz((void*)(base), (xd_port_intptr)(offset))
+/* fmadds/fmsubs: one fused multiply-add rounded to single precision. */
+#define __fmadds(a, c, b) __builtin_fmaf((a), (c), (b))
+#define __fmsubs(a, c, b) __builtin_fmaf((a), (c), -(b))
+#define __fmadd(a, c, b) __builtin_fma((a), (c), (b))
+#define __fmsub(a, c, b) __builtin_fma((a), (c), -(b))
+/* MWCC's __alloca allocates from the caller's stack frame. */
+#define __alloca(n) __builtin_alloca(n)
 #define __rlwimi(ra, rs, sh, mb, me) xd_port_rlwimi((ra), (rs), (sh), (mb), (me))
-#define __memcpy(d, s, n) __builtin_memcpy((d), (s), (n))
+/* Some units redeclare the intrinsic as `void* __memcpy(void*, const void*,
+   unsigned long);`, so it maps to a function, not a function-like macro. */
+static inline void* xd_port_memcpy(void* d, const void* s, unsigned long n) { return __builtin_memcpy(d, s, n); }
+#define __memcpy xd_port_memcpy
 
 #endif

@@ -18,20 +18,30 @@
 #include <optional>
 #include <regex>
 #include <set>
-#include <signal.h>
-#include <spawn.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <signal.h>
+#include <spawn.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
+#endif
 namespace xd::setup {
 namespace fs = std::filesystem;
+#ifdef _WIN32
+// Disc checks, readiness and native lookup are portable. Running the bundled
+// tools (extraction, translation and the module build) is POSIX-only for now:
+// on Windows the worker stops with a message where the first tool would run.
+using pid_t = int;
+inline constexpr char UnsupportedSetup[] =
+  "Preparing the game from a disc isn't available on Windows yet. Extract the disc to extracted/GXXE01 instead.";
+#endif
 inline constexpr char GameId[] = "GXXE01";
 inline constexpr char DolSha1[] = "ff9e752ead9914af0b363ae6c831a34ccce189d2";
 #ifdef __APPLE__
@@ -39,6 +49,30 @@ inline constexpr char ModuleName[] = "gGXXE01_recomp.dylib";
 #else
 inline constexpr char ModuleName[] = "gGXXE01_recomp.so";
 #endif
+
+// The native source port preview (feat/native-port). Galeforce offers it only
+// when the executable and its renderer library sit together in one of these
+// places, first match wins:
+//   1. an explicit --native PATH given to the launcher (renderer beside it);
+//   2. the launcher's own directory, for a package that ships the port;
+//   3. the local development build under the working directory, which
+//      ./xd settings sets to the checkout.
+// A release never contains the port: it embeds game data, like the recomp module.
+#ifdef _WIN32
+inline constexpr char NativeName[] = "xd-native.exe", NativeRenderer[] = "xdrender.dll", NativeDevDir[] = "build/port/guest-win";
+#elif defined(__APPLE__)
+inline constexpr char NativeName[] = "xd-native", NativeRenderer[] = "libxdrender.dylib", NativeDevDir[] = "build/port/guest";
+#else
+inline constexpr char NativeName[] = "xd-native", NativeRenderer[] = "libxdrender.so", NativeDevDir[] = "build/port/guest";
+#endif
+inline fs::path find_native(const fs::path& explicit_path,const fs::path& launcher_dir) {
+  std::error_code ec;
+  auto usable=[&](const fs::path& exe){return fs::is_regular_file(exe,ec) && fs::is_regular_file(exe.parent_path()/NativeRenderer,ec);};
+  if(!explicit_path.empty())return usable(explicit_path)?fs::absolute(explicit_path):fs::path{};
+  for(const auto& dir:{launcher_dir,fs::path(NativeDevDir)})
+    if(!dir.empty() && usable(dir/NativeName))return fs::absolute(dir/NativeName);
+  return {};
+}
 
 class Sha1 {
   std::uint32_t h[5]{0x67452301,0xEFCDAB89,0x98BADCFE,0x10325476,0xC3D2E1F0};
@@ -207,7 +241,9 @@ public:
   }
   void cancel() {
     cancelled=true;std::lock_guard lock(mutex);
+#ifndef _WIN32
     for(auto pid:active)kill(-pid,SIGTERM);
+#endif
   }
   Status status() {std::lock_guard lock(mutex);return state;}
   std::vector<std::string> log() {std::lock_guard lock(mutex);return lines;}
@@ -224,6 +260,9 @@ private:
   }
   void progress(double value){std::lock_guard lock(mutex);state.progress=value;}
   void check(){if(cancelled)throw std::runtime_error("Setup was cancelled. Your disc and any finished steps were kept.");}
+#ifdef _WIN32
+  void command(const std::vector<std::string>&,const std::string&){check();throw std::runtime_error(UnsupportedSetup);}
+#else
   pid_t spawn(const std::vector<std::string>& args,int output) {
     posix_spawn_file_actions_t actions;posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions,output,STDOUT_FILENO);
@@ -266,6 +305,7 @@ private:
     int code=reap(pid,true);check();
     if(code)throw std::runtime_error(failure);
   }
+#endif
   void run(const Layout& layout,const fs::path& disc) {
     try {
       fs::create_directories(layout.root());fs::create_directories(layout.data/"Logs");
@@ -314,6 +354,10 @@ private:
       std::lock_guard lock(mutex);state.running=false;state.failed=true;state.error=e.what();
     }
   }
+#ifdef _WIN32
+  void build(const Layout&,const fs::path&,const std::string&,unsigned){throw std::runtime_error(UnsupportedSetup);}
+  void check_module(const fs::path&){throw std::runtime_error(UnsupportedSetup);}
+#else
   void build(const Layout& layout,const fs::path& generated,const std::string& header,unsigned jobs) {
     auto support=layout.support(),toolchain=layout.toolchain(),work=layout.work();
     fs::path builtin;
@@ -390,5 +434,6 @@ private:
     dlclose(handle);
     if(!valid)throw std::runtime_error("The new game module failed its self-check.");
   }
+#endif
 };
 }

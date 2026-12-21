@@ -1,0 +1,3 @@
+xd-hooks 1
+# A misspelled rule: xdlower must refuse it by name (lower_fail_hook_missing.c).
+wrap      lower_fail_hook_missing::guest_hook_mispelled     sel_missing

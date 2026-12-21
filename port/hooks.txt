@@ -1,0 +1,20 @@
+xd-hooks 1
+# Native port hook manifest. `xdlower -prepare -hooks` applies these rules to every
+# guest unit before -O2 (format: port/tools/xdlower/xdlower.cpp, "hook manifest");
+# scripts/port_guest.py generates xd_hooks.h with an XDH_<alias> macro per rule, and
+# the host defines the hooks in port/src/host/hooks.cpp. Changing this file
+# changes every unit's prepare step: rebuild all units (link-check --reuse refuses).
+#
+# Every hook calls the original unchanged unless its option is on (all default off).
+
+# Battle speed (BattleSpeed in the recomp, frontend/camera.c battle_wait): the
+# waits of the battle flow, after dbgMenuFightGetMsgSpeedToFrame. Retail
+# 0x801EF5C8 _fightMainWaitFrameSub__FUl, a static of fightMain.cpp.
+wrap      game/pxdvs/app/fight/fightMain.cpp::_ZL27_fightMainWaitFrameSub__FUlm     battle_wait
+# Their two public entry points (counted only; retail 0x801EF5A4 and 0x801EF584).
+wrap      fightMainWaitFrame                                                        battle_wait_message
+wrap      fightMainWaitFrameEffect                                                  battle_wait_effect
+
+# Text speed (TextSpeed=1 in the recomp, frontend/camera.c patched_text_time): the
+# frame count _msgMainSub (retail 0x801092B0, static in GSmsg.cpp) advances text by.
+redirect  game/pxdvs/GSAPI/GSmsg/GSmsg.cpp::_ZL11_msgMainSubP13MSG_TASK_WORKhmb -> timeGetLastFrameTime   text_frames

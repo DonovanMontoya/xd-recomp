@@ -1,0 +1,1312 @@
+// Renderer bridge: forwards the guest's GP command stream to Aurora.
+//
+// The guest GX library writes hardware commands whose memory references are
+// physical addresses (vertex arrays, textures, palettes, copy destinations).
+// Aurora's command processor takes the same stream, but receives memory
+// through host pointers in its private GX_AURORA commands. This bridge tracks
+// the registers that carry addresses, resolves them against guest memory and
+// emits the matching Aurora commands before each draw or copy that uses them.
+// Every other command is forwarded unchanged.
+#include "port/render.h"
+
+#include <aurora/aurora.h>
+#include <aurora/event.h>
+#include <aurora/gfx.h>
+#include <dolphin/gx.h>
+#include <dolphin/gx/GXAurora.h>
+#include <dolphin/gx/GXCommandList.h>
+#include <dolphin/pad.h>
+#include <dolphin/thp.h>
+#include <dolphin/vi.h>
+#include <aurora/pad.hpp>
+#include <SDL3/SDL.h>
+
+#include <xxhash.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+// The recomp's per-draw UI classifier (no Dolphin dependencies), shared read-only.
+#include "../../frontend/widescreen_policy.hpp"
+
+#ifdef _WIN32
+#define XDR_EXPORT extern "C" __declspec(dllexport)
+#else
+#define XDR_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+
+// port/render/aurora.cmake: per-frame vertex array uploads.
+namespace aurora::gx::fifo {
+void xd_array_uploads_reset() noexcept;
+}
+namespace {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using s32 = int32_t;
+
+u16 be16(const u8* p) { return u16((p[0] << 8) | p[1]); }
+u32 be32(const u8* p) { return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | p[3]; }
+
+struct Texture {
+    u32 mode0 = 0, mode1 = 0, image0 = 0, image3 = 0, tlut = 0;
+    bool dirty = false;
+};
+
+struct TlutLoad {
+    u32 address = 0;
+    u16 entries = 0;
+};
+
+struct Cached {
+    u32 frame = ~0u;
+    u32 version = 0;
+};
+
+// Widescreen (preview) state. Only used when XdrConfig.widescreen is set; with it
+// off, the bridge forwards the command stream exactly as before.
+struct Wide {
+    float scale = 1.0f;          // (4/3) / content framebuffer aspect; 1: inactive
+    float aspect = 4.0f / 3.0f;  // content framebuffer aspect
+    u32 xf[256] = {};            // XF position matrix memory (0x000-0x0FF), raw bits
+    u32 pos_mtx = 0;             // current position matrix (row address / 3 units as GX writes them)
+    u32 proj[7] = {};            // guest projection block (0x1020-0x1026)
+    float vp[6] = {};            // guest viewport block (0x101A-0x101F), retail encoding
+    bool have_proj = false, have_vp = false;
+    u32 sent_proj[7] = {};       // what Aurora currently holds
+    float sent_vp[6] = {};
+    u32 sent_scissor[2] = {0x20000000u, 0x21000000u};  // BP 0x20/0x21 as last written
+    std::unordered_set<u32> copy_dests;  // EFB copy destinations (physical)
+    struct Rect { float left, top, width, height; };
+    std::vector<Rect> remapped;          // logical viewports remapped since the last EFB copy
+    bool logged_first = false;
+    // Counters for the current report interval.
+    u64 world = 0, ui = 0, full_ui = 0, full_world = 0, vp_remaps = 0, scissor_remaps = 0, copy_remaps = 0,
+        ortho = 0, ortho_ui = 0, full_ortho = 0, draws = 0;
+    u32 report_frame = 0;
+};
+
+struct Bridge {
+    u8* memory = nullptr;
+    u32 memory_size = 0;
+    std::vector<u8> out;
+
+    u32 vcd_lo = 0, vcd_hi = 0, vat[3][8] = {};
+    u32 array_base[16] = {}, array_stride[16] = {};
+    const u8* emitted_array[16] = {};
+    u32 emitted_size[16] = {};
+
+    u32 bp[256] = {};
+    u32 bp_mask = 0xFFFFFF;
+    Texture tex[8];
+    TlutLoad tlut_at[1024];
+    u8 tlut_slot[1024] = {};
+    u32 next_tlut_slot = 0;
+    std::unordered_map<u64, u32> texture_ids, tlut_ids;
+    std::unordered_map<u32, Cached> versions;  // by object id (textures) or id | 0x80000000 (palettes)
+    u32 next_id = 1;
+
+    u32 frame = 0;
+    bool in_frame = false;
+    bool quit = false;
+    bool widescreen = false;
+    bool async_shaders = false;
+    Wide wide;
+    SDL_AudioStream* audio = nullptr;
+    bool audio_enabled = false, audio_failed = false;
+    XdrStats stats = {};
+    u64 skipped_vertices = 0;  // position index all ones
+
+    AuroraReadbackStream readback = 0;
+    std::string capture_path;
+    bool capture_issued = false;
+    u32 capture_width = 0, capture_height = 0, capture_frame = 0;
+    std::vector<u8> capture_pixels;
+} g;
+
+void put8(u8 v) { g.out.push_back(v); }
+void put16(u16 v) { put8(u8(v >> 8)), put8(u8(v)); }
+void put32(u32 v) { put16(u16(v >> 16)), put16(u16(v)); }
+void put64(u64 v) { put32(u32(v >> 32)), put32(u32(v)); }
+void aurora_cmd(u16 cmd) { put8(GX_AURORA), put16(cmd); }
+
+void flush()
+{
+    if (g.out.empty()) return;
+    if (g.in_frame) GXCallDisplayList(g.out.data(), u32(g.out.size()));
+    g.out.clear();
+}
+
+const u8* host(u32 physical, u32 size)
+{
+    physical &= 0x3FFFFFFFu;
+    if (physical >= g.memory_size || size > g.memory_size - physical) return nullptr;
+    return g.memory + physical;
+}
+
+u32 hash32(const void* data, size_t size) { return u32(XXH3_64bits(data, size)) | 1u; }
+
+u32 object_id(std::unordered_map<u64, u32>& ids, u64 key)
+{
+    auto [it, inserted] = ids.try_emplace(key, g.next_id);
+    if (inserted) g.next_id++;
+    return it->second;
+}
+
+// Version of guest data behind an object, rehashed once per frame.
+u32 data_version(u32 key, const u8* data, u32 size)
+{
+    Cached& c = g.versions[key];
+    if (c.frame != g.frame) {
+        c.frame = g.frame;
+        c.version = hash32(data, size);
+    }
+    return c.version;
+}
+
+// ---- Vertex layout ------------------------------------------------------------------
+
+u32 component_size(u32 format)
+{
+    static const u32 kSize[8] = {1, 1, 2, 2, 4, 0, 0, 0};
+    return kSize[format & 7];
+}
+
+u32 color_size(u32 type)
+{
+    static const u32 kSize[8] = {2, 3, 4, 2, 3, 4, 0, 0};
+    return kSize[type & 7];
+}
+
+struct Attribute {
+    u32 array;      // GX array index (0 = position ... 11 = texture coordinate 7)
+    u32 offset;     // byte offset in the vertex
+    u32 index_size; // 1 or 2 bytes when indexed, 0 when direct
+    u32 element;    // bytes of one array element
+    u32 indices;    // index count (3 for NBT with per-component indices)
+};
+
+// Builds the vertex layout of a format; returns the vertex size.
+u32 vertex_layout(u32 fmt, std::vector<Attribute>& attributes)
+{
+    const u32 a = g.vat[0][fmt], b = g.vat[1][fmt], c = g.vat[2][fmt];
+    const u32 lo = g.vcd_lo, hi = g.vcd_hi;
+    u32 offset = 0;
+    for (int i = 0; i < 9; i++) offset += (lo >> i) & 1;  // matrix indices
+    auto add = [&](u32 array, u32 desc, u32 direct, u32 element, u32 indices) {
+        if (desc == 1) {
+            offset += direct;
+        } else if (desc >= 2) {
+            const u32 size = desc == 2 ? 1 : 2;
+            attributes.push_back({array, offset, size, element, indices});
+            offset += size * indices;
+        }
+    };
+    const u32 pos = (((a >> 0) & 1) ? 3 : 2) * component_size((a >> 1) & 7);
+    add(0, (lo >> 9) & 3, pos, pos, 1);
+    const bool nbt = (a >> 9) & 1;
+    const u32 nrm = (nbt ? 9 : 3) * component_size((a >> 10) & 7);
+    add(1, (lo >> 11) & 3, nrm, nrm, (nbt && ((a >> 31) & 1)) ? 3 : 1);
+    for (u32 i = 0; i < 2; i++) {
+        const u32 col = color_size((a >> (14 + 4 * i)) & 7);
+        add(2 + i, (lo >> (13 + 2 * i)) & 3, col, col, 1);
+    }
+    const u32 elem[8] = {(a >> 21) & 1, (b >> 0) & 1, (b >> 9) & 1, (b >> 18) & 1,
+                         (b >> 27) & 1, (c >> 5) & 1, (c >> 14) & 1, (c >> 23) & 1};
+    const u32 fmts[8] = {(a >> 22) & 7, (b >> 1) & 7, (b >> 10) & 7, (b >> 19) & 7,
+                         (b >> 28) & 7, (c >> 6) & 7, (c >> 15) & 7, (c >> 24) & 7};
+    for (u32 i = 0; i < 8; i++) {
+        const u32 tc = (elem[i] ? 2 : 1) * component_size(fmts[i]);
+        add(4 + i, (hi >> (2 * i)) & 3, tc, tc, 1);
+    }
+    return offset;
+}
+
+// Vertex layouts by format, rebuilt after a VCD or VAT write.
+struct Layout {
+    bool valid = false;
+    u32 vertex = 0;
+    std::vector<Attribute> attributes;
+};
+Layout g_layouts[8];
+
+const Layout& layout(u32 fmt)
+{
+    Layout& l = g_layouts[fmt];
+    if (!l.valid) {
+        l.attributes.clear();
+        l.vertex = vertex_layout(fmt, l.attributes);
+        l.valid = true;
+    }
+    return l;
+}
+
+void invalidate_layouts(int fmt = -1)
+{
+    for (int i = 0; i < 8; i++)
+        if (fmt < 0 || fmt == i) g_layouts[i].valid = false;
+}
+
+// Largest index an attribute uses in a draw.
+u32 max_index(const u8* vertices, u32 count, u32 vertex, const Attribute& at)
+{
+    u32 max = 0;
+    const u8* p = vertices + at.offset;
+    if (at.index_size == 1) {
+        for (u32 v = 0; v < count; v++, p += vertex)
+            for (u32 k = 0; k < at.indices; k++) max = std::max(max, u32(p[k]));
+    } else {
+        for (u32 v = 0; v < count; v++, p += vertex)
+            for (u32 k = 0; k < at.indices; k++) max = std::max(max, u32(be16(p + 2 * k)));
+    }
+    return max;
+}
+
+void ensure_array(u32 array, u32 bytes)
+{
+    const u32 base = g.array_base[array] & 0x3FFFFFFFu;
+    if (base >= g.memory_size) return;
+    bytes = std::min((bytes + 31) & ~31u, g.memory_size - base);
+    const u8* data = g.memory + base;
+    if (g.emitted_array[array] == data && g.emitted_size[array] >= bytes) return;
+    // Each array is loaded with the largest extent seen for its address, so it is
+    // uploaded once per frame instead of again whenever a draw indexes further.
+    static std::unordered_map<const u8*, u32> extent;
+    u32& seen = extent[data];
+    bytes = seen = std::max(seen, bytes);
+    if (g.emitted_array[array] == data && g.emitted_size[array] >= bytes) return;
+    aurora_cmd(u16(GX_AURORA_LOAD_ARRAYBASE + array));
+    put64(u64(uintptr_t(data)));
+    put32(bytes);
+    put8(0);  // big-endian guest data
+    g.emitted_array[array] = data;
+    g.emitted_size[array] = bytes;
+    g.stats.array_loads++;
+}
+
+// ---- Textures -----------------------------------------------------------------------
+
+u32 texture_bytes(u32 fmt, u32 width, u32 height, u32 levels)
+{
+    u32 tw = 4, th = 4, tile = 32;
+    switch (fmt) {
+    case 0: case 8: case 14: tw = 8; th = 8; break;  // I4, C4, CMPR
+    case 1: case 2: case 9: tw = 8; th = 4; break;   // I8, IA4, C8
+    case 6: tile = 64; break;                        // RGBA8
+    default: break;
+    }
+    u32 total = 0;
+    for (u32 l = 0; l < levels; l++) {
+        total += ((width + tw - 1) / tw) * ((height + th - 1) / th) * tile;
+        if (width == 1 && height == 1) break;
+        width = std::max(1u, width >> 1);
+        height = std::max(1u, height >> 1);
+    }
+    return total;
+}
+
+u32 tlut_slot(u32 tmem)
+{
+    tmem &= 0x3FF;
+    if (!g.tlut_slot[tmem]) {
+        g.tlut_slot[tmem] = u8(1 + g.next_tlut_slot % 20);
+        g.next_tlut_slot++;
+    }
+    return g.tlut_slot[tmem] - 1u;
+}
+
+void emit_tlut(u32 tlut_reg)
+{
+    const u32 tmem = tlut_reg & 0x3FF, format = (tlut_reg >> 10) & 3;
+    const TlutLoad& load = g.tlut_at[tmem];
+    const u8* data = host(load.address, load.entries * 2u);
+    if (!data || !load.entries) return;
+    const u32 id = object_id(g.tlut_ids, (u64(load.address) << 16) | load.entries);
+    aurora_cmd(GX_AURORA_LOAD_TLUT);
+    put8(u8(tlut_slot(tmem)));
+    put64(u64(uintptr_t(data)));
+    put32(format);
+    put16(load.entries);
+    put32(id);
+    put32(data_version(id | 0x80000000u, data, load.entries * 2u));
+    g.stats.tlut_loads++;
+}
+
+u32 trace_frame();
+
+void emit_textures()
+{
+    for (u32 m = 0; m < 8; m++) {
+        Texture& t = g.tex[m];
+        if (!t.dirty) continue;
+        t.dirty = false;
+        const u32 address = (t.image3 & 0xFFFFFF) << 5;
+        if (!address) continue;
+        const u32 width = (t.image0 & 0x3FF) + 1, height = ((t.image0 >> 10) & 0x3FF) + 1;
+        const u32 fmt = (t.image0 >> 20) & 0xF;
+        const u32 min_filter = (t.mode0 >> 5) & 7;
+        const u32 max_lod = (t.mode1 >> 8) & 0xFF;
+        const bool mips = min_filter != 0 && min_filter != 4 && max_lod > 0;
+        const u32 levels = mips ? 1 + (max_lod + 15) / 16 : 1;
+        u32 bytes = texture_bytes(fmt, width, height, levels);
+        const u8* data = host(address, bytes);
+        if (!data) {
+            data = host(address, 32);
+            if (!data) continue;
+            bytes = g.memory_size - (address & 0x3FFFFFFFu);
+        }
+        const bool palette = fmt == 8 || fmt == 9 || fmt == 10;
+        u32 slot = 0;
+        if (palette) {
+            emit_tlut(t.tlut);
+            slot = tlut_slot(t.tlut);
+        }
+        if (g.frame == trace_frame()) {
+            u32 nonzero = 0;
+            for (u32 i = 0; i < bytes; i++) nonzero += data[i] != 0;
+            std::fprintf(stderr, "[xdr] f%u: texmap %u at %08x %ux%u fmt %u mips %d: %u bytes, %u nonzero\n", g.frame, m,
+                         address, width, height, fmt, int(mips), bytes, nonzero);
+        }
+        const u64 key = (u64(address) << 32) ^ (u64(fmt) << 28) ^ (u64(width) << 14) ^ height ^ (u64(mips) << 27);
+        const u32 id = object_id(g.texture_ids, key);
+        aurora_cmd(GX_AURORA_LOAD_TEXOBJ);
+        put8(u8(m));
+        put64(u64(uintptr_t(data)));
+        put32(width);
+        put32(height);
+        put32(fmt);
+        put32(slot);
+        put8(mips ? 1 : 0);
+        put32(id);
+        put32(data_version(id, data, bytes));
+        g.stats.texture_loads++;
+    }
+}
+
+// ---- EFB copies ---------------------------------------------------------------------
+
+u32 copy_format(u32 copy, u32 pe_control)
+{
+    const u32 pe = ((copy >> 4) & 7) | (((copy >> 3) & 1) << 3);
+    const bool intensity = ((copy >> 15) & 3) == 3;
+    if ((pe_control & 7) == 3) {  // Z24 pixel format: depth copy
+        switch (pe) {
+        case 1: return GX_TF_Z8;
+        case 3: return GX_TF_Z16;
+        case 6: return GX_TF_Z24X8;
+        default: return 0x30u | pe;  // GX_CTF_Z4, Z8M, Z8L, Z16L
+        }
+    }
+    if (intensity) return pe == 6 ? GX_CTF_YUVA8 : pe;  // GX_TF_I4/I8/IA4/IA8
+    if (pe == 4 || pe == 5 || pe == 6) return pe;     // RGB565, RGB5A3, RGBA8
+    return 0x20u | pe;                                 // GX_CTF_R4 ... GB8
+}
+
+void write_capture()
+{
+    std::FILE* f = std::fopen(g.capture_path.c_str(), "wb");
+    if (f) {
+        std::fprintf(f, "P7\nWIDTH %u\nHEIGHT %u\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", g.capture_width,
+                     g.capture_height);
+        std::fwrite(g.capture_pixels.data(), 1, g.capture_pixels.size(), f);
+        std::fclose(f);
+        std::fprintf(stderr, "[xdr] captured %ux%u frame %u to %s\n", g.capture_width, g.capture_height,
+                     g.capture_frame, g.capture_path.c_str());
+    }
+    g.capture_path.clear();
+    g.capture_issued = false;
+}
+
+void poll_capture()
+{
+    if (!g.capture_issued) return;
+    g.capture_pixels.resize(size_t(g.capture_width) * g.capture_height * 4);
+    AuroraReadbackDest dest = {1, g.capture_pixels.data(), u32(g.capture_pixels.size()), GX_FALSE};
+    if (AuroraReadbackGet(g.readback, &dest, 1) && dest.found) write_capture();
+}
+
+
+void wide_frame();
+void wide_copy_source(s32& left, s32 top, s32& width, s32 height);
+
+void next_frame()
+{
+    flush();
+    if (g.in_frame) aurora_end_frame();
+    aurora::gx::fifo::xd_array_uploads_reset();
+    g.stats.frames++;
+    g.frame++;
+    for (auto& size : g.emitted_size) size = 0;
+    for (auto& t : g.tex) t.dirty = true;
+    g.in_frame = aurora_begin_frame();
+    // Draws wait for their pipeline unless asynchronous shaders were chosen:
+    // a first-time compile stalls a frame instead of dropping geometry from it.
+    AuroraSetDrawsBlocking(!g.async_shaders);
+    poll_capture();
+    if (g.widescreen) wide_frame();
+}
+
+void efb_copy(u32 value)
+{
+    const u32 tl = g.bp[0x49], wh = g.bp[0x4A];
+    const s32 left = s32(tl & 0x3FF), top = s32((tl >> 10) & 0x3FF);
+    const s32 width = s32((wh & 0x3FF) + 1), height = s32(((wh >> 10) & 0x3FF) + 1);
+    if (value & (1u << 14)) {
+        if (!g.capture_path.empty() && !g.capture_issued && g.in_frame) {
+            flush();
+            g.capture_issued = AuroraReadbackCaptureColor(g.readback, 1, &g.capture_width, &g.capture_height);
+            g.capture_frame = g.frame;
+        }
+        aurora_cmd(GX_AURORA_LOAD_DISP_COPY_SRC);
+        put32(u32(left)), put32(u32(top)), put32(u32(width)), put32(u32(height));
+        put8(GX_LOAD_BP_REG), put32(value);
+        g.stats.xfb_copies++;
+        next_frame();
+        return;
+    }
+    const bool half = (value >> 9) & 1;
+    const u32 dw = half ? std::max(1, width / 2) : u32(width), dh = half ? std::max(1, height / 2) : u32(height);
+    const u32 dest = (g.bp[0x4B] & 0xFFFFFF) << 5;
+    const u8* data = host(dest, 32);
+    if (!data) return;
+    s32 src_left = left, src_width = width;
+    if (g.widescreen) {
+        wide_copy_source(src_left, top, src_width, height);
+        if (g.wide.copy_dests.size() > 4096) g.wide.copy_dests.clear();
+        g.wide.copy_dests.insert(dest);
+    }
+    aurora_cmd(GX_AURORA_LOAD_COPY_SRC);
+    put32(u32(src_left)), put32(u32(top)), put32(u32(src_width)), put32(u32(height));
+    aurora_cmd(GX_AURORA_LOAD_COPY_DST);
+    put32(dw), put32(dh), put32(copy_format(value, g.bp[0x43])), put8(0);
+    aurora_cmd(GX_AURORA_LOAD_COPY_DEST);
+    put64(u64(uintptr_t(data)));
+    put8(GX_LOAD_BP_REG), put32(value);
+    flush();
+    g.stats.efb_copies++;
+}
+
+// ---- Widescreen (preview) -----------------------------------------------------------
+//
+// With widescreen on, Aurora stretches the logical 640x480 frame to the content
+// framebuffer's aspect (AURORA_VIEWPORT_STRETCH). Per draw, the bridge restores the
+// proportions, with s = (4/3) / content aspect:
+//  - World: a perspective draw over a full-width viewport is widened. The projection's
+//    x terms are scaled by s, which keeps the vertical field of view.
+//  - 2D UI: XD's mirrored sprite/text perspective (frontend/widescreen_policy.hpp) is
+//    scaled by the same s, which keeps it 4:3 in the centre. Full-surface quads that
+//    are untextured or sample an EFB copy (fades, framebuffer blits) are left alone and
+//    keep covering the screen.
+//  - Any other perspective draw in a partial viewport (menu model portraits) keeps its
+//    projection; its viewport is mapped through the centre compression
+//    x -> 320 + (x - 320) * s. 4:3 draws (UI and remapped viewports) also get their
+//    scissor mapped; a full-width scissor becomes the original 4:3 screen. An EFB copy of a remapped viewport
+//    copies the remapped rectangle.
+//  - Screen-space orthographic 2D (logical 640-wide extent, full-width viewport) stays
+//    4:3 in the centre too, except full-surface quads. Other orthographic draws
+//    (shadow textures in partial viewports, copy passes, the perf bar) are unchanged.
+// With widescreen off none of this runs, and the stream reaching Aurora is unchanged.
+
+constexpr float kLogicalCentre = 320.0f;  // the port's EFB is the logical 640x480 frame
+constexpr float kOriginalAspect = 4.0f / 3.0f;
+
+float bits_f(u32 v)
+{
+    float f;
+    std::memcpy(&f, &v, 4);
+    return f;
+}
+
+u32 f_bits(float f)
+{
+    u32 v;
+    std::memcpy(&v, &f, 4);
+    return v;
+}
+
+float compress_x(float x) { return kLogicalCentre + (x - kLogicalCentre) * g.wide.scale; }
+
+u32 wide_report_interval()
+{
+    static const u32 interval = [] {
+        const char* v = std::getenv("XDR_WIDE_REPORT");
+        return v ? u32(std::strtoul(v, nullptr, 10)) : 300u;
+    }();
+    return interval;
+}
+
+// Once per frame: follow the content framebuffer size and report the counters.
+void wide_frame()
+{
+    Wide& w = g.wide;
+    u32 width = 0, height = 0;
+    AuroraGetRenderSize(&width, &height);
+    if (width && height) {
+        w.aspect = float(width) / float(height);
+        w.scale = w.aspect > kOriginalAspect + 0.01f ? kOriginalAspect / w.aspect : 1.0f;
+    }
+    w.remapped.clear();
+    const u32 interval = wide_report_interval();
+    if (interval && g.frame - w.report_frame >= interval) {
+        std::fprintf(stderr,
+                     "[xd-wide] frames %u-%u (content %ux%u, scale %.4f): %llu draws, %llu world widened, %llu UI "
+                     "4:3, %llu full-surface kept (%llu UI, %llu world), %llu viewports remapped, %llu scissors "
+                     "remapped, %llu copies remapped, %llu orthographic unchanged, %llu orthographic 2D 4:3, %llu orthographic "
+                     "full-surface kept\n",
+                     w.report_frame, g.frame - 1, width, height, double(w.scale), (unsigned long long)w.draws,
+                     (unsigned long long)w.world, (unsigned long long)w.ui,
+                     (unsigned long long)(w.full_ui + w.full_world), (unsigned long long)w.full_ui,
+                     (unsigned long long)w.full_world, (unsigned long long)w.vp_remaps,
+                     (unsigned long long)w.scissor_remaps, (unsigned long long)w.copy_remaps,
+                     (unsigned long long)w.ortho, (unsigned long long)w.ortho_ui, (unsigned long long)w.full_ortho);
+        w.world = w.ui = w.full_ui = w.full_world = w.vp_remaps = w.scissor_remaps = w.copy_remaps = w.ortho =
+            w.ortho_ui = w.full_ortho = w.draws = 0;
+        w.report_frame = g.frame;
+    }
+}
+
+// Shadows the XF state the classifier needs. Called before the load is forwarded,
+// which leaves Aurora holding the guest's projection and viewport.
+void wide_xf(const u8* bytes, u32 size)
+{
+    Wide& w = g.wide;
+    const u32 count = be16(bytes + 1) + 1u, addr = be16(bytes + 3);
+    if (size < 5 + count * 4) return;
+    const u8* data = bytes + 5;
+    for (u32 i = 0; i < count; i++) {
+        const u32 a = addr + i;
+        if (a < 0x100) w.xf[a] = be32(data + i * 4);
+        else if (a == 0x1018) w.pos_mtx = be32(data + i * 4) & 0x3F;
+    }
+    if (addr <= 0x101A && addr + count >= 0x1020) {
+        for (u32 j = 0; j < 6; j++) w.vp[j] = bits_f(be32(data + (0x101A - addr + j) * 4));
+        std::memcpy(w.sent_vp, w.vp, sizeof(w.vp));
+        w.have_vp = true;
+    }
+    if (addr <= 0x1020 && addr + count >= 0x1027) {
+        for (u32 j = 0; j < 7; j++) w.proj[j] = be32(data + (0x1020 - addr + j) * 4);
+        std::memcpy(w.sent_proj, w.proj, sizeof(w.proj));
+        w.have_proj = true;
+    }
+}
+
+// Indexed position matrix load (array 12).
+void wide_xf_indexed(const u8* bytes)
+{
+    const u32 index = be16(bytes + 1), addr_len = be16(bytes + 3);
+    const u32 words = (addr_len >> 12) + 1, dst = addr_len & 0xFFF;
+    if (dst >= 0x100) return;
+    const u8* src = host(g.array_base[12] + index * g.array_stride[12], words * 4);
+    if (!src) return;
+    for (u32 i = 0; i < words && dst + i < 0x100; i++) g.wide.xf[dst + i] = be32(src + i * 4);
+}
+
+bool wide_efb_copy_texture(u32 map)
+{
+    const u32 address = (g.tex[map & 7].image3 & 0xFFFFFF) << 5;
+    return address && g.wide.copy_dests.count(address) != 0;
+}
+
+// Fades and framebuffer blits: no texture in the TEV stages, or one that samples an
+// EFB copy (the recomp's full-surface test).
+bool wide_surface_candidate()
+{
+    const u32 gen = g.bp[0x00];
+    const u32 stages = ((gen >> 10) & 0xF) + 1, indirect = (gen >> 16) & 7;
+    bool textured = false;
+    for (u32 s = 0; s < stages; s++) {
+        const u32 order = g.bp[0x28 + s / 2] >> ((s & 1) ? 12 : 0);
+        if (!((order >> 6) & 1)) continue;
+        textured = true;
+        if (wide_efb_copy_texture(order & 7)) return true;
+    }
+    for (u32 i = 0; i < indirect; i++) {
+        textured = true;
+        if (wide_efb_copy_texture(g.bp[0x27] >> (6 * i))) return true;
+    }
+    return !textured;
+}
+
+float wide_component(const u8* p, u32 type, u32 frac)
+{
+    switch (type) {
+    case 0: return std::ldexp(float(p[0]), -int(frac));
+    case 1: return std::ldexp(float(int8_t(p[0])), -int(frac));
+    case 2: return std::ldexp(float(be16(p)), -int(frac));
+    case 3: return std::ldexp(float(int16_t(be16(p))), -int(frac));
+    default: return bits_f(be32(p));
+    }
+}
+
+// Clip-space x, y and w of a vertex under the guest's matrix and projection.
+bool wide_clip(const u8* vtx, u32 fmt, float clip[3])
+{
+    const Wide& w = g.wide;
+    const u32 a = g.vat[0][fmt], lo = g.vcd_lo;
+    const u32 comps = (a & 1) ? 3 : 2, type = (a >> 1) & 7, frac = (a >> 4) & 31;
+    const u32 csize = component_size(type);
+    if (!csize) return false;
+    u32 offset = 0;
+    for (int i = 0; i < 9; i++) offset += (lo >> i) & 1;
+    const u32 mtx = (lo & 1) ? (vtx[0] & 0x3F) : w.pos_mtx;
+    const u32 desc = (lo >> 9) & 3;
+    const u8* p = nullptr;
+    if (desc == 1) {
+        p = vtx + offset;
+    } else if (desc >= 2) {
+        const u32 index = desc == 2 ? u32(vtx[offset]) : u32(be16(vtx + offset));
+        p = host(g.array_base[0] + index * g.array_stride[0], comps * csize);
+    }
+    if (!p) return false;
+    float pos[3] = {0, 0, 0};
+    for (u32 i = 0; i < comps; i++) pos[i] = wide_component(p + i * csize, type, frac);
+    const u32 base = mtx * 4;
+    if (base + 12 > 256) return false;
+    float view[3];
+    for (u32 r = 0; r < 3; r++) {
+        const u32* m = w.xf + base + r * 4;
+        view[r] = bits_f(m[0]) * pos[0] + bits_f(m[1]) * pos[1] + bits_f(m[2]) * pos[2] + bits_f(m[3]);
+    }
+    float raw[6];
+    for (int i = 0; i < 6; i++) raw[i] = bits_f(w.proj[i]);
+    if (w.proj[6] == GX_ORTHOGRAPHIC) {
+        clip[0] = raw[0] * view[0] + raw[1];
+        clip[1] = raw[2] * view[1] + raw[3];
+        clip[2] = 1.0f;
+    } else {
+        clip[0] = raw[0] * view[0] + raw[1] * view[2];
+        clip[1] = raw[2] * view[1] + raw[3] * view[2];
+        clip[2] = -view[2];
+    }
+    return true;
+}
+
+bool wide_fullscreen_quad(const u8* vertices, u32 count, u32 vertex, u32 fmt)
+{
+    if (count != 4 && count != 6) return false;
+    xd::wide::Point corners[6];
+    for (u32 v = 0; v < count; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip)) return false;
+        if (!std::isfinite(clip[0]) || !std::isfinite(clip[1]) || std::abs(clip[2]) < 0.0001f) return false;
+        corners[v] = {clip[0] / clip[2], clip[1] / clip[2]};
+    }
+    return xd::wide::fullscreen_corners(std::span<const xd::wide::Point>(corners, count));
+}
+
+constexpr float kRetailZ = 16777216.0f, kAuroraZ = 16777215.0f;
+
+// Emits a viewport block given in the retail encoding (see the XF load in command()).
+void wide_emit_viewport(const float v[6])
+{
+    const float zfar = std::clamp(v[5] / kRetailZ, 0.0f, 1.0f);
+    const float znear = std::clamp((v[5] - v[2]) / kRetailZ, 0.0f, 1.0f);
+    const float out[6] = {v[0], v[1], (zfar - znear) * kAuroraZ, v[3] - 2.0f, v[4] - 2.0f, zfar * kAuroraZ};
+    put8(GX_LOAD_XF_REG), put16(5), put16(0x101A);
+    for (float f : out) put32(f_bits(f));
+    std::memcpy(g.wide.sent_vp, v, sizeof(g.wide.sent_vp));
+}
+
+void wide_emit_projection(const u32 p[7])
+{
+    put8(GX_LOAD_XF_REG), put16(6), put16(0x1020);
+    for (int i = 0; i < 7; i++) put32(p[i]);
+    std::memcpy(g.wide.sent_proj, p, sizeof(g.wide.sent_proj));
+}
+
+void wide_emit_scissor(const u32 s[2])
+{
+    for (int i = 0; i < 2; i++) {
+        if (s[i] == g.wide.sent_scissor[i]) continue;
+        put8(GX_LOAD_BP_REG), put32(0xFEFFFFFFu);  // never merge with a pending guest mask
+        put8(GX_LOAD_BP_REG), put32(s[i]);
+        g.wide.sent_scissor[i] = s[i];
+    }
+}
+
+// The scissor box offset as Aurora decodes the bridge's re-encoded BP 0x59.
+s32 wide_scissor_offset_x()
+{
+    const u32 hx = (0u - (g.bp[0x59] & 0x3FF)) & 0x3FF;
+    return s32(u32(hx) << 23) >> 22;
+}
+
+// Maps a draw's scissor through the centre compression. A full-width scissor
+// becomes the original 4:3 screen, so 4:3 content the game drew past the screen
+// edge (menu bars that run off-screen) stays hidden as it was on a 4:3 display.
+bool wide_compress_scissor(u32 s[2])
+{
+    const s32 offset = wide_scissor_offset_x();
+    s32 left = s32((s[0] >> 12) & 0x7FF) + offset, right = s32((s[1] >> 12) & 0x7FF) + offset + 1;
+    left = std::max(left, 0);
+    right = std::min(right, 640);
+    const s32 l = s32(std::floor(compress_x(float(left)))), r = s32(std::ceil(compress_x(float(right))));
+    const u32 lf = u32(std::clamp(l - offset, 0, 0x7FF)), rt = u32(std::clamp(r - 1 - offset, 0, 0x7FF));
+    s[0] = (s[0] & ~(0x7FFu << 12)) | (lf << 12);
+    s[1] = (s[1] & ~(0x7FFu << 12)) | (rt << 12);
+    return true;
+}
+
+// XDR_WIDE_TRACE=N logs the classification of every draw in frame N.
+u32 wide_trace_frame()
+{
+    static const u32 frame = [] {
+        const char* v = std::getenv("XDR_WIDE_TRACE");
+        return v ? u32(std::strtoul(v, nullptr, 10)) : ~0u;
+    }();
+    return frame;
+}
+
+void wide_trace(const char* kind, u32 fmt, const u8* vertices, u32 count, u32 vertex)
+{
+    const Wide& w = g.wide;
+    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+    for (u32 v = 0; v < count; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 1e-6f) continue;
+        for (int i = 0; i < 2; i++) {
+            lo[i] = std::min(lo[i], clip[i] / clip[2]);
+            hi[i] = std::max(hi[i], clip[i] / clip[2]);
+        }
+    }
+    std::fprintf(stderr,
+                 "[xd-wide] f%u %-10s %s p=[%g %g %g %g %g %g] vp=[%g %g c%g,%g] comps %d n %u tex %d ndc x[%.2f,%.2f] "
+                 "y[%.2f,%.2f]\n",
+                 g.frame, kind, w.proj[6] == GX_ORTHOGRAPHIC ? "ortho" : "persp", double(bits_f(w.proj[0])),
+                 double(bits_f(w.proj[1])), double(bits_f(w.proj[2])), double(bits_f(w.proj[3])),
+                 double(bits_f(w.proj[4])), double(bits_f(w.proj[5])), double(2 * w.vp[0]), double(-2 * w.vp[1]),
+                 double(w.vp[3] - 342), double(w.vp[4] - 342), (g.vat[0][fmt] & 1) ? 3 : 2, count,
+                 int(!wide_surface_candidate()), double(lo[0]), double(hi[0]), double(lo[1]), double(hi[1]));
+}
+
+// Classifies one draw and makes Aurora's projection, viewport and scissor match.
+// Width in logical units that an orthographic projection maps to NDC [-1, 1].
+float raw_width_ortho(const u32 p[7])
+{
+    const float x = bits_f(p[0]);
+    return x != 0.0f ? 2.0f / std::abs(x) : 0.0f;
+}
+
+// XDR_WIDE_ORTHO=0 leaves screen-space orthographic 2D stretched (for comparison).
+bool wide_ortho_ui()
+{
+    static const bool on = [] {
+        const char* v = std::getenv("XDR_WIDE_ORTHO");
+        return !v || std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
+void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex)
+{
+    const char* kind = "unchanged";
+    Wide& w = g.wide;
+    w.draws++;
+    u32 proj[7];
+    float vp[6];
+    std::memcpy(proj, w.proj, sizeof(proj));
+    std::memcpy(vp, w.vp, sizeof(vp));
+    u32 scissor[2] = {(0x20u << 24) | g.bp[0x20], (0x21u << 24) | g.bp[0x21]};
+    if (w.scale < 1.0f && w.have_proj) {
+        if (proj[6] == GX_ORTHOGRAPHIC) {
+            // XD's screen-space 2D (title logo, warnings, company logos, copyright) is
+            // orthographic over the logical 640-wide screen in a full-width viewport.
+            // It stays 4:3 in the centre like the sprite UI. Full-surface quads (fades,
+            // copy passes, backdrops) keep covering the screen, and orthographic passes
+            // in partial viewports (shadow textures) or other extents are unchanged.
+            const float width = raw_width_ortho(proj);
+            const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
+            const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
+            if (wide_ortho_ui() && full_width && width > 600.0f && width < 700.0f) {
+                if (wide_fullscreen_quad(vertices, count, vertex, fmt)) {
+                    w.full_ortho++;
+                    kind = "full-ortho";
+                } else {
+                    proj[0] = f_bits(bits_f(proj[0]) * w.scale);
+                    proj[1] = f_bits(bits_f(proj[1]) * w.scale);
+                    w.ortho_ui++;
+                    kind = "ortho-ui";
+                    if (wide_compress_scissor(scissor)) w.scissor_remaps++;
+                }
+            } else {
+                w.ortho++;
+                kind = "ortho";
+            }
+        } else {
+            float raw[6];
+            for (int i = 0; i < 6; i++) raw[i] = bits_f(proj[i]);
+            const int comps = (g.vat[0][fmt] & 1) ? 3 : 2;
+            const bool ui = xd::wide::perspective_ui_projection(std::span<const float, 6>(raw, 6), comps);
+            const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
+            const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
+            bool keep43 = false;
+            if (wide_surface_candidate() && wide_fullscreen_quad(vertices, count, vertex, fmt)) {
+                (ui ? w.full_ui : w.full_world)++;
+                kind = ui ? "full-ui" : "full-world";
+            } else if (full_width) {
+                proj[0] = f_bits(raw[0] * w.scale);
+                proj[1] = f_bits(raw[1] * w.scale);
+                if (ui) {
+                    w.ui++;
+                    keep43 = true;
+                    kind = "ui";
+                } else {
+                    w.world++;
+                    kind = "world";
+                    if (!w.logged_first) {
+                        w.logged_first = true;
+                        std::fprintf(stderr,
+                                     "[xd-wide] frame %u: first widened perspective (aspect %.3f) to %.3f, x scale "
+                                     "%.4f\n",
+                                     g.frame, double(raw[2] / raw[0]), double(raw[2] / (raw[0] * w.scale)),
+                                     double(w.scale));
+                    }
+                }
+            } else {
+                vp[0] *= w.scale;
+                vp[3] = 342.0f + compress_x(vp[3] - 342.0f);
+                w.vp_remaps++;
+                keep43 = true;
+                kind = ui ? "ui-vp" : "viewport";
+                const float height = -2.0f * w.vp[1];
+                w.remapped.push_back({vp_centre - w.vp[0], w.vp[4] - 342.0f - height / 2.0f, vp_width, height});
+            }
+            if (keep43 && wide_compress_scissor(scissor)) w.scissor_remaps++;
+        }
+    }
+    if (g.frame == wide_trace_frame()) wide_trace(kind, fmt, vertices, count, vertex);
+    if (std::memcmp(proj, w.sent_proj, sizeof(proj)) != 0) wide_emit_projection(proj);
+    if (w.have_vp && std::memcmp(vp, w.sent_vp, sizeof(vp)) != 0) wide_emit_viewport(vp);
+    wide_emit_scissor(scissor);
+}
+
+// An EFB copy of a viewport that was drawn remapped copies the remapped rectangle.
+void wide_copy_source(s32& left, s32 top, s32& width, s32 height)
+{
+    Wide& w = g.wide;
+    for (const auto& r : w.remapped) {
+        if (std::abs(r.left - float(left)) <= 2 && std::abs(r.top - float(top)) <= 2 &&
+            std::abs(r.width - float(width)) <= 2 && std::abs(r.height - float(height)) <= 2) {
+            const s32 l = s32(std::floor(compress_x(float(left))));
+            const s32 r2 = s32(std::ceil(compress_x(float(left + width))));
+            left = l;
+            width = std::max(1, r2 - l);
+            w.copy_remaps++;
+            break;
+        }
+    }
+    w.remapped.clear();
+}
+
+// ---- Commands -----------------------------------------------------------------------
+
+void load_bp(u32 value)
+{
+    const u32 reg = value >> 24;
+    if (reg == 0xFE) {
+        g.bp_mask = value & 0xFFFFFF;
+        put8(GX_LOAD_BP_REG), put32(value);
+        return;
+    }
+    const u32 merged = (g.bp[reg] & ~g.bp_mask) | (value & g.bp_mask & 0xFFFFFF);
+    g.bp_mask = 0xFFFFFF;
+    g.bp[reg] = merged;
+    const u32 full = (reg << 24) | merged;
+    if (reg >= 0x80 && reg <= 0xBF) {
+        const u32 idx = reg - 0x80, kind = (idx & 0x1F) / 4, map = (idx & 3) + (idx >= 0x20 ? 4 : 0);
+        Texture& t = g.tex[map];
+        switch (kind) {
+        case 0: t.mode0 = merged; break;
+        case 1: t.mode1 = merged; break;
+        case 2: t.image0 = merged; break;
+        case 5: t.image3 = merged; break;
+        case 6: t.tlut = merged; break;
+        default: break;
+        }
+        t.dirty = true;
+        if (kind == 6) return;  // TMEM palette offsets are resolved by the bridge
+        put8(GX_LOAD_BP_REG), put32(full);
+        return;
+    }
+    switch (reg) {
+    case 0x65: {  // palette load into TMEM
+        // Bits 10-20 count 32-byte TMEM lines of 16 entries (GXTlutSize: 0x10 is
+        // a 256-entry C8 palette), not entries minus one.
+        const u32 tmem = merged & 0x3FF;
+        const u32 lines = std::min((merged >> 10) & 0x7FFu, 0x400u);
+        g.tlut_at[tmem] = {(g.bp[0x64] & 0x1FFFFF) << 5, u16(lines * 16)};
+        for (auto& t : g.tex) t.dirty = true;
+        return;
+    }
+    case 0x52:
+        efb_copy(full);
+        return;
+    case 0x4F:
+    case 0x50:
+        static const bool debug_clear = std::getenv("XDR_DEBUG_CLEAR") != nullptr;
+        if (debug_clear) {  // diagnostic: clear to opaque red
+            put8(GX_LOAD_BP_REG), put32(reg == 0x4F ? 0x4F00FFFFu : 0x50000000u);
+            return;
+        }
+        put8(GX_LOAD_BP_REG), put32(full);
+        return;
+    case 0x59: {
+        // Retail stores the scissor box offset as (offset + 342) / 2 and the
+        // hardware subtracts twice that from the scissor box; Aurora adds twice
+        // the signed field. Negate it, or every scissor lands 684 pixels away.
+        const u32 hx = (0u - (merged & 0x3FF)) & 0x3FF;
+        const u32 hy = (0u - ((merged >> 10) & 0x3FF)) & 0x3FF;
+        put8(GX_LOAD_BP_REG), put32(0xFEFFFFFFu);
+        put8(GX_LOAD_BP_REG), put32((reg << 24) | (merged & ~0xFFFFFu) | hx | (hy << 10));
+        return;
+    }
+    case 0x20:
+    case 0x21:
+        if (g.widescreen) {
+            // Aurora may hold a remapped scissor: write the guest's value whole.
+            put8(GX_LOAD_BP_REG), put32(0xFEFFFFFFu);
+            g.wide.sent_scissor[reg - 0x20] = full;
+        }
+        put8(GX_LOAD_BP_REG), put32(full);
+        return;
+    default:
+        put8(GX_LOAD_BP_REG), put32(full);
+        return;
+    }
+}
+
+void draw(const u8* bytes, u32 size)
+{
+    const u32 fmt = bytes[0] & 7;
+    u32 count = be16(bytes + 1);
+    const Layout& l = layout(fmt);
+    const std::vector<Attribute>& attributes = l.attributes;
+    const u32 vertex = l.vertex;
+    if (3 + count * vertex != size) {
+        std::fprintf(stderr, "[xdr] draw size mismatch (%u vs %u); skipped\n", size, 3 + count * vertex);
+        return;
+    }
+    auto index = [&](const Attribute& at, u32 v, u32 k) {
+        const u8* p = bytes + 3 + v * vertex + at.offset + k * at.index_size;
+        return at.index_size == 1 ? u32(*p) : u32(be16(p));
+    };
+    // The vertex loader skips a vertex whose position index is all ones (0xFF or
+    // 0xFFFF); the primitive is built from the remaining vertices.
+    static std::vector<u8> kept;
+    kept.clear();
+    if (!attributes.empty() && attributes[0].array == 0) {
+        const Attribute& pos = attributes[0];
+        const u32 skip = pos.index_size == 1 ? 0xFFu : 0xFFFFu;
+        u32 skipped = 0;
+        for (u32 v = 0; v < count; v++) skipped += index(pos, v, 0) == skip;
+        if (skipped) {
+            kept.assign(bytes, bytes + 3);
+            for (u32 v = 0; v < count; v++)
+                if (index(pos, v, 0) != skip)
+                    kept.insert(kept.end(), bytes + 3 + v * vertex, bytes + 3 + (v + 1) * vertex);
+            const u32 left = count - skipped;
+            kept[1] = u8(left >> 8);
+            kept[2] = u8(left);
+            g.skipped_vertices += skipped;
+            if (left == 0) return;
+            bytes = kept.data();
+            size = u32(kept.size());
+            count = left;
+        }
+    }
+    for (const Attribute& at : attributes) {
+        const u32 max = max_index(bytes + 3, count, vertex, at);
+        ensure_array(at.array, max * std::max(1u, g.array_stride[at.array]) + at.element);
+    }
+    static const u32 skip_vat = [] {
+        const char* v = std::getenv("XDR_SKIP_VAT");
+        return v ? u32(std::atoi(v)) : ~0u;
+    }();
+    if (skip_vat == fmt) return;
+    emit_textures();
+    if (g.widescreen) wide_prepare(fmt, bytes + 3, count, vertex);
+    g.out.insert(g.out.end(), bytes, bytes + size);
+    flush();
+    g.stats.draws++;
+}
+
+// XDR_TRACE=N logs every command of frame N.
+u32 trace_frame()
+{
+    static u32 frame = [] {
+        const char* v = std::getenv("XDR_TRACE");
+        return v ? u32(std::strtoul(v, nullptr, 10)) : ~0u;
+    }();
+    return frame;
+}
+
+void trace(const u8* bytes, u32 size)
+{
+    if (g.frame != trace_frame()) return;
+    std::fprintf(stderr, "[xdr] f%u:", g.frame);
+    for (u32 i = 0; i < size && i < 40; i++) std::fprintf(stderr, " %02x", bytes[i]);
+    std::fprintf(stderr, size > 40 ? " ... (%u bytes)\n" : "\n", size);
+}
+
+void command(const u8* bytes, u32 size)
+{
+    g.stats.commands++;
+    trace(bytes, size);
+    const u8 op = bytes[0];
+    if (op >= 0x80 && op < 0xC0) return draw(bytes, size);
+    switch (op) {
+    case 0x08: {
+        const u8 reg = bytes[1];
+        const u32 value = be32(bytes + 2);
+        switch (reg & 0xF0) {
+        case 0x50: if (g.vcd_lo != value) g.vcd_lo = value, invalidate_layouts(); break;
+        case 0x60: if (g.vcd_hi != value) g.vcd_hi = value, invalidate_layouts(); break;
+        case 0x70: if (g.vat[0][reg & 7] != value) g.vat[0][reg & 7] = value, invalidate_layouts(reg & 7); break;
+        case 0x80: if (g.vat[1][reg & 7] != value) g.vat[1][reg & 7] = value, invalidate_layouts(reg & 7); break;
+        case 0x90: if (g.vat[2][reg & 7] != value) g.vat[2][reg & 7] = value, invalidate_layouts(reg & 7); break;
+        case 0xA0:
+            g.array_base[reg & 15] = value;
+            g.emitted_size[reg & 15] = 0;
+            return;  // replaced by GX_AURORA_LOAD_ARRAYBASE at the next use
+        case 0xB0: g.array_stride[reg & 15] = value & 0xFF; break;
+        case 0x30: if (reg == 0x30) g.wide.pos_mtx = value & 0x3F; break;  // MATINDEX_A
+        default: break;
+        }
+        g.out.insert(g.out.end(), bytes, bytes + size);
+        return;
+    }
+    case 0x10: {
+        if (g.widescreen) wide_xf(bytes, size);
+        // Retail GX encodes the viewport with a 342 pixel origin and a 2^24 Z
+        // scale; Aurora decodes it with 340 and 2^24-1, which puts the far plane
+        // past 1.0 and makes WebGPU reject every draw. Re-encode it in Aurora's
+        // convention so the decoded rectangle and depth range match retail.
+        const u32 addr = be16(bytes + 3), count = be16(bytes + 1) + 1;
+        if (addr <= 0x101A && addr + count >= 0x1020 && size >= 5 + count * 4) {
+            static std::vector<u8> patched;
+            patched.assign(bytes, bytes + size);
+            u8* vp = patched.data() + 5 + (0x101A - addr) * 4;
+            auto get = [&](int i) { u32 v = be32(vp + i * 4); float f; std::memcpy(&f, &v, 4); return f; };
+            auto set = [&](int i, float f) {
+                u32 v; std::memcpy(&v, &f, 4);
+                vp[i * 4] = u8(v >> 24); vp[i * 4 + 1] = u8(v >> 16);
+                vp[i * 4 + 2] = u8(v >> 8); vp[i * 4 + 3] = u8(v);
+            };
+            constexpr float kRetail = 16777216.0f, kAurora = 16777215.0f;
+            const float sz = get(2), oz = get(5);
+            float zfar = std::clamp(oz / kRetail, 0.0f, 1.0f);
+            float znear = std::clamp((oz - sz) / kRetail, 0.0f, 1.0f);
+            set(2, (zfar - znear) * kAurora);
+            set(5, zfar * kAurora);
+            set(3, get(3) - 2.0f);
+            set(4, get(4) - 2.0f);
+            g.out.insert(g.out.end(), patched.begin(), patched.end());
+            return;
+        }
+        g.out.insert(g.out.end(), bytes, bytes + size);
+        return;
+    }
+    case 0x48:
+        g.out.insert(g.out.end(), bytes, bytes + size);
+        return;
+    case 0x20: case 0x28: case 0x30: case 0x38: {  // indexed XF loads from arrays 12-15
+        const u32 array = 12 + (op - 0x20) / 8;
+        const u32 index = be16(bytes + 1), words = (be16(bytes + 3) >> 12) + 1;
+        ensure_array(array, index * std::max(1u, g.array_stride[array]) + words * 4);
+        if (g.widescreen && array == 12) wide_xf_indexed(bytes);
+        g.out.insert(g.out.end(), bytes, bytes + size);
+        return;
+    }
+    case 0x61:
+        load_bp(be32(bytes + 1));
+        return;
+    default:
+        return;  // NOP, CALL_DL (expanded by the port), metrics
+    }
+}
+
+void log_callback(AuroraLogLevel level, const char* module, const char* message, unsigned int)
+{
+    static const char* kLevel[] = {"debug", "info", "warning", "error", "fatal"};
+    std::fprintf(stderr, "[aurora %s] %s: %s\n", kLevel[std::min<int>(level, 4)], module, message);
+    if (level == LOG_FATAL) std::abort();
+}
+
+// Dolphin-style keyboard defaults for port 1; controllers use Aurora's
+// gamepad defaults. Players can rebind both through Aurora's profiles.
+void default_keyboard_bindings()
+{
+    using aurora::binding::Binding;
+    using aurora::binding::PhysicalInput;
+    const auto& c = aurora::pad::controls();
+    std::vector<Binding> list;
+    auto key = [&](SDL_Scancode code, aurora::binding::ControlId target, float scale = 1.f) {
+        Binding b;
+        b.input = PhysicalInput{.control = PhysicalInput::Key{code}};
+        b.target = target;
+        b.scale = scale;
+        list.push_back(std::move(b));
+    };
+    key(SDL_SCANCODE_X, c.a);
+    key(SDL_SCANCODE_Z, c.b);
+    key(SDL_SCANCODE_C, c.x);
+    key(SDL_SCANCODE_S, c.y);
+    key(SDL_SCANCODE_D, c.z);
+    key(SDL_SCANCODE_RETURN, c.start);
+    key(SDL_SCANCODE_Q, c.l);
+    key(SDL_SCANCODE_Q, c.triggerL);
+    key(SDL_SCANCODE_W, c.r);
+    key(SDL_SCANCODE_W, c.triggerR);
+    key(SDL_SCANCODE_T, c.up);
+    key(SDL_SCANCODE_G, c.down);
+    key(SDL_SCANCODE_F, c.left);
+    key(SDL_SCANCODE_H, c.right);
+    key(SDL_SCANCODE_UP, c.leftY);
+    key(SDL_SCANCODE_DOWN, c.leftY, -1.f);
+    key(SDL_SCANCODE_LEFT, c.leftX, -1.f);
+    key(SDL_SCANCODE_RIGHT, c.leftX);
+    key(SDL_SCANCODE_I, c.rightY);
+    key(SDL_SCANCODE_K, c.rightY, -1.f);
+    key(SDL_SCANCODE_J, c.rightX, -1.f);
+    key(SDL_SCANCODE_L, c.rightX);
+    aurora::pad::set_default_keyboard_bindings(0, std::move(list));
+}
+
+} // namespace
+
+XDR_EXPORT int xdr_init(const XdrConfig* config)
+{
+    if (!config || config->api_version != XDR_API_VERSION) return 1;
+    g.memory = config->memory;
+    g.memory_size = config->memory_size;
+    AuroraConfig cfg{};
+    cfg.appName = config->app_name ? config->app_name : "Pokemon XD";
+    cfg.userPath = config->user_path;
+    cfg.desiredBackend = BACKEND_AUTO;
+    cfg.vsync = config->vsync != 0;
+    cfg.startFullscreen = config->fullscreen != 0;
+    cfg.allowCpuAdapter = true;
+    cfg.windowWidth = config->window_width ? config->window_width : 1280;
+    cfg.windowHeight = config->window_height ? config->window_height : 960;
+    cfg.msaa = config->msaa ? config->msaa : 1;
+    cfg.maxTextureAnisotropy = uint16_t(config->anisotropy ? config->anisotropy : 16);
+    cfg.logCallback = log_callback;
+    cfg.logLevel = LOG_INFO;
+    cfg.gxProcessingMode = GX_PROCESSING_INLINE;
+    cfg.mem1Size = 0;
+    cfg.mem2Size = 0;
+    if (config->headless) {
+        cfg.surface.type = AURORA_SURFACE_HEADLESS;
+        cfg.surface.width = config->window_width ? config->window_width : 640;
+        cfg.surface.height = config->window_height ? config->window_height : 480;
+    }
+    aurora_initialize(0, nullptr, &cfg);
+    if (config->internal_scale > 0) VISetFrameBufferScale(config->internal_scale);
+    // Widescreen (preview): the content framebuffer takes the window aspect and
+    // logical 640x480 viewports scale to it. Off keeps the 4:3 image pillarboxed.
+    AuroraSetViewportPolicy(config->widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
+    g.widescreen = config->widescreen != 0;
+    g.async_shaders = config->async_shaders != 0;
+    g.audio_enabled = !config->headless;
+    if (const char* audio = std::getenv("XD_AUDIO")) g.audio_enabled = std::strcmp(audio, "0") != 0;
+    PADInit();
+    default_keyboard_bindings();
+    g.readback = AuroraReadbackCreateStream();
+    g.in_frame = aurora_begin_frame();
+    AuroraSetDrawsBlocking(!g.async_shaders);
+    return 0;
+}
+
+XDR_EXPORT void xdr_command(const uint8_t* bytes, uint32_t size) { command(bytes, size); }
+
+XDR_EXPORT int xdr_poll(void)
+{
+    const AuroraEvent* event = aurora_update();
+    while (event && event->type != AURORA_NONE) {
+        if (event->type == AURORA_EXIT) g.quit = true;
+        ++event;
+    }
+    return g.quit ? 0 : 1;
+}
+
+XDR_EXPORT void xdr_pad(XdrPad out[4])
+{
+    PADStatus status[PAD_CHANMAX]{};
+    PADRead(status);
+    for (int i = 0; i < 4; i++) {
+        const PADStatus& s = status[i];
+        out[i] = {s.button, s.stickX, s.stickY, s.substickX, s.substickY,
+                  s.triggerLeft, s.triggerRight, s.analogA, s.analogB, s.err};
+    }
+}
+
+XDR_EXPORT int32_t xdr_thp_decode(const uint8_t* frame, uint8_t* y, uint8_t* u, uint8_t* v)
+{
+    return THPVideoDecode(frame, y, u, v, nullptr);
+}
+
+// The DSP's 32 kHz stereo output. Playback is kept about 100 ms behind the game:
+// when the device falls behind (or the game runs fast) old audio is dropped
+// instead of letting latency grow.
+XDR_EXPORT void xdr_audio(const int16_t* lr, uint32_t frames)
+{
+    if (!g.audio_enabled) return;
+    if (!g.audio) {
+        if (g.audio_failed) return;
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+            std::fprintf(stderr, "[xdr] audio: %s\n", SDL_GetError());
+            g.audio_failed = true;
+            return;
+        }
+        SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 32000};
+        g.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+        if (!g.audio) {
+            std::fprintf(stderr, "[xdr] audio: no output device (%s)\n", SDL_GetError());
+            g.audio_failed = true;
+            return;
+        }
+        SDL_ResumeAudioStreamDevice(g.audio);
+    }
+    constexpr int kMaxQueued = 32000 * 4 / 5;  // 200 ms of stereo s16
+    if (SDL_GetAudioStreamQueued(g.audio) > kMaxQueued) SDL_ClearAudioStream(g.audio);
+    SDL_PutAudioStreamData(g.audio, lr, int(frames * 4));
+}
+
+XDR_EXPORT void xdr_capture(const char* path)
+{
+    g.capture_path = path ? path : "";
+    g.capture_issued = false;
+}
+
+XDR_EXPORT void xdr_stats(XdrStats* out)
+{
+    if (out) *out = g.stats;
+    if (const AuroraStats* a = aurora_get_stats())
+        std::fprintf(stderr,
+                     "[xdr] aurora: %u pipelines queued, %u created, %u draw calls (%u merged), last frame %u B "
+                     "vertices, %u B uniforms, %u B storage, %u B texture uploads; %llu skipped vertices\n",
+                     a->queuedPipelines, a->createdPipelines, a->drawCallCount, a->mergedDrawCallCount, a->lastVertSize,
+                     a->lastUniformSize, a->lastStorageSize, a->lastTextureUploadSize,
+                     (unsigned long long)g.skipped_vertices);
+}
+
+XDR_EXPORT void xdr_shutdown(void)
+{
+    flush();
+    if (g.audio) SDL_DestroyAudioStream(g.audio);
+    g.audio = nullptr;
+    if (g.in_frame) aurora_end_frame();
+    g.in_frame = false;
+    aurora_shutdown();
+}

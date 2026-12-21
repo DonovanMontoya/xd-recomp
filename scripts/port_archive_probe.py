@@ -33,7 +33,7 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "scripts"))
     import port_tree
 
-    tree = port_tree.materialize(port_tree.TREE)
+    tree = port_tree.materialize(*reversed(port_tree.SERIES["host"]))
     out = ROOT / "build/port/probe"
     out.mkdir(parents=True, exist_ok=True)
     decomp_flags = ["-std=gnu++17", "-O2", "-w", "-fsigned-char",

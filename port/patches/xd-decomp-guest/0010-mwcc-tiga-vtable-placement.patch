@@ -1,0 +1,38 @@
+diff --git a/include/game/pxdvs/app/floor/floorManagerLayout.hpp b/include/game/pxdvs/app/floor/floorManagerLayout.hpp
+index b9c0a79..f15b59e 100644
+--- a/include/game/pxdvs/app/floor/floorManagerLayout.hpp
++++ b/include/game/pxdvs/app/floor/floorManagerLayout.hpp
+@@ -26,11 +26,21 @@ struct FloorStackListLayout {
+     s32 current;
+     u32 capacity;
+ };
++#ifdef XD_GUEST_MODEL
++/* The script is a GSscript::Tiga, which is polymorphic: Clang places its vtable
++   pointer first, so every member sits 4 bytes later than under MWCC. */
++struct FloorScriptLayout {
++    u8 reserved0[0x940];
++    u32 mapping;
++    u8 reserved944[0x7c];
++};
++#else
+ struct FloorScriptLayout {
+     u8 reserved0[0x93c];
+     u32 mapping;
+     u8 reserved940[0x80];
+ };
++#endif
+ #ifdef XD_GUEST_MODEL
+ /* FloorModuleList is polymorphic: Clang places its vtable pointer first, where
+    MWCC places it after the members. */
+@@ -81,7 +91,11 @@ FLOOR_OFFSET(FloorStackLayout, pushFlag, 0x10);
+ FLOOR_OFFSET(FloorStackLayout, popFlag, 0x11);
+ FLOOR_OFFSET(FloorStackListLayout, current, 4);
+ FLOOR_OFFSET(FloorStackListLayout, capacity, 8);
++#ifdef XD_GUEST_MODEL
++FLOOR_OFFSET(FloorScriptLayout, mapping, 0x940);
++#else
+ FLOOR_OFFSET(FloorScriptLayout, mapping, 0x93c);
++#endif
+ #ifdef XD_GUEST_MODEL
+ FLOOR_OFFSET(FloorModuleListLayout, vtable, 0);
+ FLOOR_OFFSET(FloorModuleListLayout, pushStateSize, 0x14);

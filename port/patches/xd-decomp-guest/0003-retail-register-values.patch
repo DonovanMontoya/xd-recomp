@@ -1,0 +1,1092 @@
+diff --git a/include/fake_tgmath.h b/include/fake_tgmath.h
+index 41a9821..04e60ea 100644
+--- a/include/fake_tgmath.h
++++ b/include/fake_tgmath.h
+@@ -1,6 +1,15 @@
+ #pragma cplusplus on
+ 
+-extern inline float sqrtf(float x) {
++#if defined(XD_GUEST_MODEL) && !defined(__cplusplus)
++/* MWCC compiles this header as C++, so these float versions are C++ overloads
++   (sqrt__Ff) even in C units. Clang ignores the pragma; overloadable is the
++   same thing in C. */
++#define XD_TGMATH __attribute__((overloadable))
++#else
++#define XD_TGMATH
++#endif
++
++XD_TGMATH extern inline float sqrtf(float x) {
+     static const double _half=.5;
+     static const double _three=3.0;
+     volatile float y;
+@@ -15,7 +24,7 @@ extern inline float sqrtf(float x) {
+     return x ;
+ }   
+ 
+-extern inline float sqrt(float x) {
++XD_TGMATH extern inline float sqrt(float x) {
+     static const double _half=.5;
+     static const double _three=3.0;
+     volatile float y;
+@@ -32,7 +41,7 @@ extern inline float sqrt(float x) {
+     return x ;
+ }
+ 
+-extern inline float fabs(float x) {
++XD_TGMATH extern inline float fabs(float x) {
+ #if __MIPS__
+     return fabsf(x);
+ #else
+@@ -41,16 +50,16 @@ extern inline float fabs(float x) {
+ #endif
+ }
+ 
+-extern inline float fabsf(float x) {
++XD_TGMATH extern inline float fabsf(float x) {
+     return __fabsf(x);
+ }
+ 
+ extern float cosf(float);
+-extern inline float cos(float x) {
++XD_TGMATH extern inline float cos(float x) {
+     return cosf(x);
+ }
+ 
+-inline float floor(float x) {
++XD_TGMATH inline float floor(float x) {
+     int i=(int)x;   
+     float y=x-(float)i; 
+ 
+diff --git a/include/game/menuHologramLayout.hpp b/include/game/menuHologramLayout.hpp
+index 0ddf77c..30afe48 100644
+--- a/include/game/menuHologramLayout.hpp
++++ b/include/game/menuHologramLayout.hpp
+@@ -288,7 +288,11 @@ public:
+     static void systemFadeInKick();
+     static void systemFadeOutKeepAfterFloorPush();
+     int actionMenu(u32 *, int, long, long);
++#ifdef XD_GUEST_MODEL
++    void localWindowDeleteAll();
++#else
+     static void localWindowDeleteAll();
++#endif
+     void localWindowCreateAll();
+     void localWindowSetTable(long *);
+ };
+diff --git a/include/game/pxdvs/app/fight/fightSeq/fightSeqWazaseqPrivate.hpp b/include/game/pxdvs/app/fight/fightSeq/fightSeqWazaseqPrivate.hpp
+index a667655..fa2d347 100644
+--- a/include/game/pxdvs/app/fight/fightSeq/fightSeqWazaseqPrivate.hpp
++++ b/include/game/pxdvs/app/fight/fightSeq/fightSeqWazaseqPrivate.hpp
+@@ -45,7 +45,11 @@ void fightFloorWriteJoutaiDataId(void *, s32, s32);
+ u32 fightFloor_GetEncountDataId(void*);
+ u8 fightFloor_GetFightKindDorobouFlag(void *);
+ u8 fightFloor_GetFightKindGetNekoniKobanFlag(s32);
++#ifdef XD_GUEST_MODEL
++void* fightFloor_GetFightOutPokemonFromDefaultSortData(u8);
++#else
+ void* fightFloor_GetFightOutPokemonFromDefaultSortData(void);
++#endif
+ u8 fightFloor_GetTikeiDataId(FIGHT_FLOOR*);
+ s32 fightFloor_SetAppointItemDataId(void *, u16);
+ void fightFloor_SetAppointPokemonPtr(void *,void*);
+diff --git a/include/game/pxdvs/app/script/scriptPrivate.hpp b/include/game/pxdvs/app/script/scriptPrivate.hpp
+index 1fc6aa6..1ba23f7 100644
+--- a/include/game/pxdvs/app/script/scriptPrivate.hpp
++++ b/include/game/pxdvs/app/script/scriptPrivate.hpp
+@@ -105,7 +105,11 @@ void GSmodelSetAnimRate(_GSmodel*, f32);
+ void GSmodelSetAnimType(_GSmodel*, s32);
+ void GSmodelStartAnimation(_GSmodel*);
+ u8 heroMoveGetResID(u32*, u32*, u32);
++#ifdef XD_GUEST_MODEL
++u8 heroMoveChkHinderClear(u32);
++#else
+ void heroMoveChkHinderClear(u32);
++#endif
+ void* GSresGetResourceAllGroup(u32);
+ u8 GSlightHasAnimationEnded(void*);
+ void GSlightStopAnimation(void*);
+@@ -115,7 +119,11 @@ void GSlightSetAnimFrame(void*, f32);
+ void GSlightSetAnimType(void*, s32);
+ void GSlightStartAnimation(void*);
+ void GSlightSetActive(void*, u8);
++#ifdef XD_GUEST_MODEL
++s32 memoDataSetMemoFlag(s32);
++#else
+ void memoDataSetMemoFlag(s32);
++#endif
+ u32 heroGetStatus(u32, u32, u16);
+ void heroSetStatus(u32, u32, u32);
+ void heroMoveJoinMember(s32);
+diff --git a/src/game/dbgMenuFightWaza.cpp b/src/game/dbgMenuFightWaza.cpp
+index 773d480..c99978a 100644
+--- a/src/game/dbgMenuFightWaza.cpp
++++ b/src/game/dbgMenuFightWaza.cpp
+@@ -30,7 +30,11 @@ s32 dbgMenuFightWazaEditSub(u16 id) {
+     if (id >= 0x163) {
+         return 1;
+     }
++#ifdef XD_GUEST_MODEL
++    data = ((__typeof__(data) (*)(u32))wazaDataBiosGetPtr)(id);
++#else
+     data = wazaDataBiosGetPtr();
++#endif
+     backup = *data;
+     for (;;) {
+         result = menuOpenCustom(0x20, 0, 0, 0, 1, 1, id);
+diff --git a/src/game/dbgMenuFloor.cpp b/src/game/dbgMenuFloor.cpp
+index 5da4c93..ee19625 100644
+--- a/src/game/dbgMenuFloor.cpp
++++ b/src/game/dbgMenuFloor.cpp
+@@ -9,14 +9,26 @@ typedef struct DbgFloorChange {
+ } DbgFloorChange;
+ 
+ extern u8 GSfloorIsFloorPushed(void);
++#ifdef XD_GUEST_MODEL
++extern void GSfsysFreeCache(s32);
++#else
+ extern void GSfsysFreeCache(void);
++#endif
+ extern u32 GSinputButtonsPressed(s32);
+ extern void GSprint(s32, s32, s32, s32, const char*, ...);
+ extern void GSsndPlayNow(s32);
+ extern void GSthreadSwitch(void);
+ extern s32 dbgMenuGetLayerID(void);
++#ifdef XD_GUEST_MODEL
++extern s32 floorDataBiosGetGroupID(void*);
++#else
+ extern void floorDataBiosGetGroupID(void);
++#endif
++#ifdef XD_GUEST_MODEL
++extern void* floorDataBiosGetPtr(s32);
++#else
+ extern void floorDataBiosGetPtr(s32);
++#endif
+ extern void floorLink(s32, s32);
+ extern u8 menuSubOpenNumberInputDigit(s32, s32*);
+ 
+@@ -280,9 +292,13 @@ s32 dbgMenuFloorChange(s32 id) {
+     for (i = 0; i < 0xF7; i++) {
+         if (id == floor_change_tbl[i].from) {
+             if ((GSinputButtonsPressed(1) & 0x40) || (GSinputButtonsPressed(1) & 0x800)) {
++#ifdef XD_GUEST_MODEL
++                GSfsysFreeCache(floorDataBiosGetGroupID(floorDataBiosGetPtr(floor_change_tbl[i].to)));
++#else
+                 floorDataBiosGetPtr(floor_change_tbl[i].to);
+                 floorDataBiosGetGroupID();
+                 GSfsysFreeCache();
++#endif
+             }
+             floorLink(floor_change_tbl[i].to, param);
+             break;
+diff --git a/src/game/gbaCommand.cpp b/src/game/gbaCommand.cpp
+index 97ded5f..cf8f678 100644
+--- a/src/game/gbaCommand.cpp
++++ b/src/game/gbaCommand.cpp
+@@ -75,7 +75,11 @@ FightOutPokemon* fightTrainerGetValidFightOutPokemonPtr(FIGHT_TRAINER* trainer,
+ FightPokemon* fightTrainerGetValidFightPokemonPtr(FIGHT_TRAINER* trainer, u16 index);
+ u8 gamedataAttestBiosGetLangareaId(GamedataAttest* attest);
+ s32 gbaCommandChangePokemon(s32 p0, s32 p1, u32 p2, s32 p3);
++#ifdef XD_GUEST_MODEL
++s32 gbaCommandChangePokemonEnd(s32 p0);
++#else
+ void gbaCommandChangePokemonEnd(s32 p0);
++#endif
+ s32 gbaCommandChangePokemonIsPrepared(s32 p0);
+ s32 gbaCommandEntryPokemon(u32, u8*);
+ void gbaCommandEntryRequest(s32 p0, s32 p1, s32 p2, s32 p3);
+@@ -151,9 +155,15 @@ u32 gba_SIProbe(s32 p0) {
+ extern "C" {
+ #pragma push
+ #pragma peephole off
++#ifdef XD_GUEST_MODEL
++s32 gbaCommandChangePokemonEnd(s32 p0) {
++    return PKJB_ExchangeEnd(p0 - 1);
++}
++#else
+ void gbaCommandChangePokemonEnd(s32 p0) {
+     PKJB_ExchangeEnd(p0 - 1);
+ }
++#endif
+ #pragma pop
+ }
+ 
+diff --git a/src/game/maximum/GSAPI/baselib/list.cpp b/src/game/maximum/GSAPI/baselib/list.cpp
+index 691a58a..5699b86 100644
+--- a/src/game/maximum/GSAPI/baselib/list.cpp
++++ b/src/game/maximum/GSAPI/baselib/list.cpp
+@@ -1,7 +1,11 @@
+ #include <game/maximum/GSAPI/baselib/list.h>
+ 
+ extern void* GSmemGetSysdolAllocator(int);
++#ifdef XD_GUEST_MODEL
++extern int GSmemGetFreePool(void*);
++#else
+ extern int GSmemGetFreePool(void);
++#endif
+ extern void* GSmemAllocPool(void*);
+ extern unsigned char GSmemIsRegistrationPool(void*, void*);
+ extern void GSmemFreePool(void*, void*);
+@@ -35,7 +39,11 @@ HSD_SList* HSD_SListAlloc(void)
+ {
+     void* allocator = GSmemGetSysdolAllocator(8);
+     HSD_SList* list;
++#ifdef XD_GUEST_MODEL
++    if (allocator != 0 && GSmemGetFreePool((void*)allocator) != 0) {
++#else
+     if (allocator != 0 && GSmemGetFreePool() != 0) {
++#endif
+         list = (HSD_SList*) GSmemAllocPool(allocator);
+         if (list == 0) {
+             __assert(list_file_name, 0x58, list_assertion);
+@@ -54,7 +62,11 @@ HSD_SList* HSD_SListPrepend(HSD_SList* list, void* data)
+ {
+     void* allocator = GSmemGetSysdolAllocator(8);
+     HSD_SList* node;
++#ifdef XD_GUEST_MODEL
++    if (allocator != 0 && GSmemGetFreePool((void*)allocator) != 0) {
++#else
+     if (allocator != 0 && GSmemGetFreePool() != 0) {
++#endif
+         node = (HSD_SList*) GSmemAllocPool(allocator);
+         if (node == 0) {
+             __assert(list_file_name, 0x58, list_assertion);
+diff --git a/src/game/menuCB_BattleResult.cpp b/src/game/menuCB_BattleResult.cpp
+index 2f5b85a..7ebd5af 100644
+--- a/src/game/menuCB_BattleResult.cpp
++++ b/src/game/menuCB_BattleResult.cpp
+@@ -17,7 +17,11 @@ static void _menuCBResultCheckController1();
+ static s32 _menuCBResultCheckGBAPort();
+ static s32 _menuCB_BattleResultTonikaku(_MENUCBWORK*);
+ static s32 _menuCB_BattleResultTaisen(_MENUCBWORK *work);
++#ifdef XD_GUEST_MODEL
++extern "C" s32 menuCB_BattleResult(_MENUCBWORK *work);
++#else
+ extern "C" void menuCB_BattleResult(_MENUCBWORK *work);
++#endif
+ 
+ 
+ static s32 _menuCBResultCheckGBAPort(){s32 players=toolentryTaisenGetEntryPlayerNum();toolentryTaisenGetBattleMode();s32 controller;s32 i;for(i=0;i<players;i++){u16 home=toolentryTaisenGetHomePlace(i);controller=toolentryTaisenGetControlerType(i);if(controller && ((u16)(home-1)<=1 || home==3) && !gbaCommandIsConnected(controller))return controller;}return 2;}
+@@ -240,4 +244,8 @@ static s32 _menuCB_BattleResultTaisen(_MENUCBWORK *work)
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" s32 menuCB_BattleResult(_MENUCBWORK *work){switch(toolentryTaisenGetBattleMode()){case 0:break;case 1:return _menuCB_BattleResultTonikaku(work);}return _menuCB_BattleResultTaisen(work);}
++#else
+ extern "C" void menuCB_BattleResult(_MENUCBWORK *work){switch(toolentryTaisenGetBattleMode()){case 0:break;case 1:_menuCB_BattleResultTonikaku(work);return;}_menuCB_BattleResultTaisen(work);{}}
++#endif
+diff --git a/src/game/menuFight.cpp b/src/game/menuFight.cpp
+index aa6469a..017f57d 100644
+--- a/src/game/menuFight.cpp
++++ b/src/game/menuFight.cpp
+@@ -475,9 +475,15 @@ extern "C" void menuFightButtonTimeOutCheck(tagWINDOW_WORK *window) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" s32 menuFightCloseCheckTotalTimer(void) {
++    return menuIsCheck(0x9C);
++}
++#else
+ extern "C" void menuFightCloseCheckTotalTimer(void) {
+     menuIsCheck(0x9C);
+ }
++#endif
+ 
+ extern "C" void menuFightCloseTotalTimer(void) {
+     menuCloseCustom(0x9C, 0, 0);
+@@ -487,9 +493,15 @@ extern "C" void menuFightOpenTotalTimer(void) {
+     menuOpenCustom(0x9C, -1, 0, 0, 0, 0);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" s32 menuFightCloseCheckCountDown(void) {
++    return menuIsCheck(0x9D);
++}
++#else
+ extern "C" void menuFightCloseCheckCountDown(void) {
+     menuIsCheck(0x9D);
+ }
++#endif
+ 
+ extern "C" void menuFightCloseCountDown(void) {
+     menuCloseCustom(0x9D, 0, 0);
+diff --git a/src/game/menuGBAC.cpp b/src/game/menuGBAC.cpp
+index 5025ec2..fab9459 100644
+--- a/src/game/menuGBAC.cpp
++++ b/src/game/menuGBAC.cpp
+@@ -815,7 +815,11 @@ static u8 _waitAction(_GBA_Connect_WORK* work, _GBA_WAIT_FLAG flag)
+             return 0;
+         }
+         if (f1 != 0) {
++#ifdef XD_GUEST_MODEL
++            s8 r = ((s8 (*)(u32))menuCB_MessageDispCheck)(0);
++#else
+             s8 r = menuCB_MessageDispCheck();
++#endif
+             if (r == 0) {
+                 work->state = 1;
+                 return 1;
+diff --git a/src/game/menuNameEntry.cpp b/src/game/menuNameEntry.cpp
+index 5d7a44e..aa0914c 100644
+--- a/src/game/menuNameEntry.cpp
++++ b/src/game/menuNameEntry.cpp
+@@ -687,8 +687,12 @@ s32 menuNameEntryBackDrawBall(tagWINDOW_WORK *window, tagSPRITE_WORK *sprite)
+     MenuSpriteVal *val;
+     s16 w;
+     s16 h;
++#ifdef XD_GUEST_MODEL
++    val = ((MenuSpriteVal* (*)(void*))menuSpriteBiosGetValPtr)(((void* (*)(s32))menuSpriteBiosGetPtr)(0x1E));
++#else
+     menuSpriteBiosGetPtr(0x1E);
+     val = menuSpriteBiosGetValPtr();
++#endif
+     w = val->unk4;
+     h = val->unk6;
+     for (i = 0; i < 30; i++) {
+diff --git a/src/game/menuPcBoxDouguNew.cpp b/src/game/menuPcBoxDouguNew.cpp
+index 3295008..e271914 100644
+--- a/src/game/menuPcBoxDouguNew.cpp
++++ b/src/game/menuPcBoxDouguNew.cpp
+@@ -35,7 +35,11 @@ s32 menuOpenCustom(s32, s32, ...);
+ s32 menuOpen(s32, s32);
+ void menuClose(s32);
+ void menuCloseSync(s32, s32);
++#ifdef XD_GUEST_MODEL
++void menuButtonNormal(void*);
++#else
+ void menuButtonNormal(void);
++#endif
+ void menuSubCursorAnimeInit(void);
+ void menuSubCursorAnimeStart(void);
+ void menuSubCursorAnimeMain(void);
+@@ -123,7 +127,11 @@ static void setExplanationMsgID(u32 id);
+ 
+ extern "C" s32 menuPcBoxDouguHikidashiCursor(void);
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" void menuPcBoxDouguHikidashiButton(void*);
++#else
+ extern "C" void menuPcBoxDouguHikidashiButton(void);
++#endif
+ 
+ extern "C" s32 menuPcBoxDouguHikidashiCtrl(tagWINDOW_WORK *win);
+ 
+@@ -321,11 +329,19 @@ extern "C" s32 menuPcBoxDouguHikidashiCtrl(tagWINDOW_WORK *win) {
+     return 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" void menuPcBoxDouguHikidashiButton(void* window) {
++    if (IrekaeSlotID < 0) {
++        menuButtonNormal(window);
++    }
++}
++#else
+ extern "C" void menuPcBoxDouguHikidashiButton(void) {
+     if (IrekaeSlotID < 0) {
+         menuButtonNormal();
+     }
+ }
++#endif
+ 
+ extern "C" s32 menuPcBoxDouguHikidashiCursor(void) {
+     u16 repeat = windowGetKeyRepeat();
+diff --git a/src/game/menuPocket.cpp b/src/game/menuPocket.cpp
+index a0fa72e..ab9b6b3 100644
+--- a/src/game/menuPocket.cpp
++++ b/src/game/menuPocket.cpp
+@@ -404,7 +404,11 @@ s32 menuPocket2DrawActiveTab(tagWINDOW_WORK *win, tagSPRITE_WORK *spr);
+ 
+ void menuPocketMain(void);
+ 
++#ifdef XD_GUEST_MODEL
++u16 menuPocket2Call(s32 mode, s32 shop, Hero *hero);
++#else
+ void menuPocket2Call(s32 mode, s32 shop, Hero *hero);
++#endif
+ 
+ u8 menuPocket2GetLastSlotID(void);
+ 
+@@ -515,6 +519,15 @@ u16 menuPocket2Open(s32 mode, s32 *slot, s32 arg) {
+     return Data.result;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++u16 menuPocket2Call(s32 mode, s32 shop, Hero *hero) {
++    memset(&Data, 0, 0x4C);
++    Data.mode = mode;
++    Data.hero = hero;
++    Data.shop = shop;
++    return _menuPocketLoop();
++}
++#else
+ void menuPocket2Call(s32 mode, s32 shop, Hero *hero) {
+     memset(&Data, 0, 0x4C);
+     Data.mode = mode;
+@@ -522,6 +535,7 @@ void menuPocket2Call(s32 mode, s32 shop, Hero *hero) {
+     Data.shop = shop;
+     _menuPocketLoop();
+ }
++#endif
+ 
+ void menuPocketMain(void) {
+     Data.result = _menuPocketLoop();
+diff --git a/src/game/menuPokemon.cpp b/src/game/menuPokemon.cpp
+index 7512b7d..1e6dea6 100644
+--- a/src/game/menuPokemon.cpp
++++ b/src/game/menuPokemon.cpp
+@@ -941,8 +941,12 @@ void menuPokemonDrawHelp(tagWINDOW_WORK *window, tagSPRITE_WORK *sprite)
+             break;
+         case 3:
+         case 4:
++#ifdef XD_GUEST_MODEL
++            if (((u8 (*)(void*))itemDataBiosGetKind)((void*)itemDataBiosGetPtr(_menuPokemon.unk16)) == 4) {
++#else
+             itemDataBiosGetPtr(_menuPokemon.unk16);
+             if (itemDataBiosGetKind() == 4) {
++#endif
+                 msg = 0x3AC7;
+             } else if (_menuPokemon.unk24 != 0) {
+                 msg = 0x3C3A;
+diff --git a/src/game/menuPokemonStatus.cpp b/src/game/menuPokemonStatus.cpp
+index 8d6d6d4..6ae3a98 100644
+--- a/src/game/menuPokemonStatus.cpp
++++ b/src/game/menuPokemonStatus.cpp
+@@ -176,7 +176,11 @@ s32 menuPokemonStatusOpenFieldMenu(Pokemon* pokemon, MenuPokemonStatusCb callbac
+ 
+ s32 menuPokemonStatusOpenFightMenu(FIGHT_TRAINER* trainer, Pokemon* pokemon, MenuPokemonStatusCb callback, long arg);
+ 
++#ifdef XD_GUEST_MODEL
++s32 menuPokemonStatus(void);
++#else
+ void menuPokemonStatus(void);
++#endif
+ 
+ s32 menuPokemonStatusOpenWazaList(u8 index);
+ 
+@@ -308,10 +312,17 @@ s32 menuPokemonStatusOpenWazaLearnList(Pokemon* pokemon, u16 wazaId) {
+     return result;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s32 menuPokemonStatus(void) {
++    return _menuStatus.result = _menuPokemonStatusSub(_menuStatus.flags, _menuStatus.trainer, _menuStatus.pokemon,
++                                                      _menuStatus.wazaId, _menuStatus.callback, _menuStatus.callbackArg);
++}
++#else
+ void menuPokemonStatus(void) {
+     _menuStatus.result = _menuPokemonStatusSub(_menuStatus.flags, _menuStatus.trainer, _menuStatus.pokemon,
+                                                _menuStatus.wazaId, _menuStatus.callback, _menuStatus.callbackArg);
+ }
++#endif
+ 
+ extern "C" void menuPokemonStatusClose(void) {
+     u8 flags = _menuStatus.flags;
+diff --git a/src/game/menuScript.cpp b/src/game/menuScript.cpp
+index f5b12ed..56340f2 100644
+--- a/src/game/menuScript.cpp
++++ b/src/game/menuScript.cpp
+@@ -33,7 +33,11 @@ void GSthreadSwitch(void);
+ void floorWaitForChange(void);
+ void menuPdaMailListSortExit(void);
+ s32 menuPdaMailListSortInit(s32);
++#ifdef XD_GUEST_MODEL
++void menuPdaMailXDScript(s32);
++#else
+ void menuPdaMailXDScript(void);
++#endif
+ void menuPdaZoomIn(void);
+ s32 windowGetActiveID(void);
+ s32 menuOpenCustom(s32, s32, ...);
+@@ -342,9 +346,16 @@ void menuScriptSetMailOpen(u8 flag) {
+ 
+ extern "C" void menuScriptMailOpenMain(void) {
+     GSgfxVideoSetLockFrameRate(0);
++#ifdef XD_GUEST_MODEL
++    s32 sorted = menuPdaMailListSortInit(_menuScriptMailID);
++    if (sorted >= 0) {
++        menuPdaMailXDScript(sorted);
++    }
++#else
+     if (menuPdaMailListSortInit(_menuScriptMailID) >= 0) {
+         menuPdaMailXDScript();
+     }
++#endif
+     GSgfxVideoSetLockFrameRate(1);
+     menuPdaReleaseModelPointer();
+     GSmodelAllPauseAnimation();
+diff --git a/src/game/menuSub.cpp b/src/game/menuSub.cpp
+index 14a1440..f49aa07 100644
+--- a/src/game/menuSub.cpp
++++ b/src/game/menuSub.cpp
+@@ -271,9 +271,15 @@ static void _menuSubDrawCursorBackSub(GSgfxLayerID layer, long x, long y, long w
+ 
+ extern "C" {
+ 
++#ifdef XD_GUEST_MODEL
++s32 menuSubAnimAlpha(void) {
++    return _animAlpha();
++}
++#else
+ void menuSubAnimAlpha(void) {
+     _animAlpha();
+ }
++#endif
+ 
+ }
+ 
+@@ -496,6 +502,15 @@ s32 menuSubGetPokemonSexForDisp(s32 pokemon) {
+     return pokemonGetSex(pokemon);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s32 menuSubOpenColosseumEnter(void) {
++    s32 items[3];
++    items[0] = *(s32*)((u8*)menuItemBiosGetPtr(0x13, 0x34) + 0x10);
++    items[1] = *(s32*)((u8*)menuItemBiosGetPtr(0x13, 0x35) + 0x10);
++    items[2] = *(s32*)((u8*)menuItemBiosGetPtr(0x13, 0x36) + 0x10);
++    return menuSubOpenSelect2(0, items, 3, 0x32, 0x32, 0, 3, 1);
++}
++#else
+ void menuSubOpenColosseumEnter(void) {
+     s32 items[3];
+     items[0] = *(s32*)((u8*)menuItemBiosGetPtr(0x13, 0x34) + 0x10);
+@@ -503,6 +518,7 @@ void menuSubOpenColosseumEnter(void) {
+     items[2] = *(s32*)((u8*)menuItemBiosGetPtr(0x13, 0x36) + 0x10);
+     menuSubOpenSelect2(0, items, 3, 0x32, 0x32, 0, 3, 1);
+ }
++#endif
+ 
+ s8 menuSubOpenYesNo(u8 type, s16 x, s16 y, s32 initial) {
+     s16 menuID;
+@@ -534,9 +550,15 @@ s8 menuSubOpenYesNo(u8 type, s16 x, s16 y, s32 initial) {
+     return result;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s8 menuSubOpenYesNoField(void) {
++    return menuSubOpenYesNo(1, -1, -1, 0);
++}
++#else
+ void menuSubOpenYesNoField(void) {
+     menuSubOpenYesNo(1, -1, -1, 0);
+ }
++#endif
+ 
+ void menuSubCloseNumberInputWait(void) {
+     menuCloseSync(2, 1);
+diff --git a/src/game/pxdvs/GSAPI/GSgfxM/c_func.cpp b/src/game/pxdvs/GSAPI/GSgfxM/c_func.cpp
+index 3f128ab..8c32ae0 100644
+--- a/src/game/pxdvs/GSAPI/GSgfxM/c_func.cpp
++++ b/src/game/pxdvs/GSAPI/GSgfxM/c_func.cpp
+@@ -6,7 +6,11 @@
+ #include <game/pxdvs/GSAPI/GSgfxM/c_interface.hpp>
+ #include <game/pxdvs/GSAPI/GScamera/GScamera.hpp>
+ extern "C" {
++#ifdef XD_GUEST_MODEL
++u16 tokenMark__10GSgfxLayerFv(void*);
++#else
+ void tokenMark__10GSgfxLayerFv(void*);
++#endif
+ void dlDraw__10GSgfxLayerFP7GSgfxDL(void*, void*);
+ void setRenderStateAndSelect__10GSgfxLayerFP7GSgfxVF(void*, void*);
+ void endSurface__10GSgfxLayerFv(void*);
+@@ -74,7 +78,11 @@ extern "C" {
+ void GSgfxDLDraw(void* list);
+ }
+ extern "C" {
++#ifdef XD_GUEST_MODEL
++u16 GSgfxTokenMark();
++#else
+ void GSgfxTokenMark();
++#endif
+ }
+ extern "C" {
+ f32 (*GSgfxMatrixGetPtr(s32 type))[4];
+@@ -238,7 +246,11 @@ void GSgfxDLDraw(void* list) { dlDraw__10GSgfxLayerFP7GSgfxDL(gsgfxState->layer,
+ }
+ 
+ extern "C" {
++#ifdef XD_GUEST_MODEL
++u16 GSgfxTokenMark() { return tokenMark__10GSgfxLayerFv(gsgfxState->layer); }
++#else
+ void GSgfxTokenMark() { tokenMark__10GSgfxLayerFv(gsgfxState->layer); }
++#endif
+ }
+ 
+ extern "C" {
+diff --git a/src/game/pxdvs/GSAPI/GSgfxM/layerFunc.cpp b/src/game/pxdvs/GSAPI/GSgfxM/layerFunc.cpp
+index 3f8e6ef..3fb20c8 100644
+--- a/src/game/pxdvs/GSAPI/GSgfxM/layerFunc.cpp
++++ b/src/game/pxdvs/GSAPI/GSgfxM/layerFunc.cpp
+@@ -24,7 +24,12 @@ void tunitFunc__10GSgfxLayerFUc14GSgfxTunitFunc(GraphicsLayerState* layer, u8 un
+ 
+ extern "C" {
+ void SetDistortionParams__10GSgfxLayerFPA3_fSc(void* layer, float (*matrix)[3], s8 exponent);
++#ifdef XD_GUEST_MODEL
++// Retail returns GSgfxTokenMark_Sub's token in r3 (callers read it).
++u16 tokenMark__10GSgfxLayerFv(void* layer);
++#else
+ void tokenMark__10GSgfxLayerFv(void* layer);
++#endif
+ void tunitIndTexMtx__10GSgfxLayerF16GSgfxIndTexMtxIDPA3_fSc(GraphicsLayerState* layer, s32 id, float (*matrix)[3], s8 exponent);
+ struct LayerTexGenView { u8 pad[0xc74]; LayerTexGen gens[8]; };
+ void tgenFunc__10GSgfxLayerFUc13GSgfxTgenFunc12GSgfxTgenSrcP5GSmtxbP5GSmtx(GraphicsLayerState* layer,u8 unit,s32 function,s32 source,float (*matrix)[4],bool normalize,float (*post)[4]);
+@@ -52,9 +57,15 @@ void SetDistortionParams__10GSgfxLayerFPA3_fSc(void* layer, float (*matrix)[3],
+     layerField<s8>(layer, 0x19b8) = exponent;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++u16 tokenMark__10GSgfxLayerFv(void* layer) {
++    SetupFifo__10GSgfxLayerFv(layer); return GSgfxTokenMark_Sub__Fv();
++}
++#else
+ void tokenMark__10GSgfxLayerFv(void* layer) {
+     SetupFifo__10GSgfxLayerFv(layer); GSgfxTokenMark_Sub__Fv();
+ }
++#endif
+ 
+ void tunitIndTexMtx__10GSgfxLayerF16GSgfxIndTexMtxIDPA3_fSc(GraphicsLayerState* layer, s32 id, float (*matrix)[3], s8 exponent) {
+     u32 index = id;
+diff --git a/src/game/pxdvs/GSAPI/GSparticle/GSparticle.cpp b/src/game/pxdvs/GSAPI/GSparticle/GSparticle.cpp
+index 032be9e..bc29529 100644
+--- a/src/game/pxdvs/GSAPI/GSparticle/GSparticle.cpp
++++ b/src/game/pxdvs/GSAPI/GSparticle/GSparticle.cpp
+@@ -560,7 +560,11 @@ static void _particleJObjCallback(int, int, int id, _HSD_JObj *jobj) {
+     }
+     model = GSmodelSearchModelList(root);
+     if (model != 0) {
++#ifdef XD_GUEST_MODEL
++        bank = ((s32 (*)(void*))GSmodelGetLinkedGSparticleBank)((void*)model);
++#else
+         bank = GSmodelGetLinkedGSparticleBank();
++#endif
+         if (bank != 0) {
+             if (GSmodelIsRootNullAdded(model)) {
+                 root = root->child;
+diff --git a/src/game/pxdvs/app/battleGrid/battleCamera.cpp b/src/game/pxdvs/app/battleGrid/battleCamera.cpp
+index 5c6e90f..bfd869c 100644
+--- a/src/game/pxdvs/app/battleGrid/battleCamera.cpp
++++ b/src/game/pxdvs/app/battleGrid/battleCamera.cpp
+@@ -56,7 +56,11 @@ void battleCameraInit(u32 enable) {
+     gLoopCameraWaitTime = 3.0f;
+     gBattleGridSimpleCamera = 0;
+     u8 enabled = 0;
++#ifdef XD_GUEST_MODEL
++    if (enable != 0 && ((u8 (*)(u32))floorDataBiosGetFloorKind)(enable) == 2) {
++#else
+     if (enable != 0 && floorDataBiosGetFloorKind() == 2) {
++#endif
+         enabled = 1;
+     }
+     g_enable_battle_camera = enabled;
+diff --git a/src/game/pxdvs/app/fight/fightMenu.cpp b/src/game/pxdvs/app/fight/fightMenu.cpp
+index c3e978f..d5bc15b 100644
+--- a/src/game/pxdvs/app/fight/fightMenu.cpp
++++ b/src/game/pxdvs/app/fight/fightMenu.cpp
+@@ -915,6 +915,16 @@ extern "C" void fightMsgctrlSetValue(s32 id, u32 v) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" u8 fightMenuWazaOutMsg(u32 val, u16 waza) {
++    fightMsgctrlSetValue(0xf, val);
++    char* nm = GSmsgGetGSchar(wazaGetStatus(0, waza, 0xa, 0));
++    fightMsgctrlSetValue(0xd, (u32)nm);
++    fightMsgctrlSetValue(0x28, (u32)GSmsgGetGSchar(wazaGetStatus(0, waza, 1, 0)));
++    fightMsgctrlSetValue(0xe, (u32)GSmsgGetGSchar(wazaGetStatus(0, waza, 0xb, 0)));
++    return fightMenuOpenMsg(0x4f6d);
++}
++#else
+ extern "C" void fightMenuWazaOutMsg(u32 val, u16 waza) {
+     fightMsgctrlSetValue(0xf, val);
+     char* nm = GSmsgGetGSchar(wazaGetStatus(0, waza, 0xa, 0));
+@@ -923,13 +933,23 @@ extern "C" void fightMenuWazaOutMsg(u32 val, u16 waza) {
+     fightMsgctrlSetValue(0xe, (u32)GSmsgGetGSchar(wazaGetStatus(0, waza, 0xb, 0)));
+     fightMenuOpenMsg(0x4f6d);
+ }
++#endif
+ 
++#ifdef XD_GUEST_MODEL
++extern "C" u8 fightMenuWazaKoukaMsg(u32 msg, u32 val, u16 item) {
++    fightMsgctrlSetValue(0x10, val);
++    char* nm = GSmsgGetGSchar(itemGetStatus(0, item, 1, 0));
++    fightMsgctrlSetValue(0x29, (u32)nm);
++    return fightMenuOpenMsg(msg);
++}
++#else
+ extern "C" void fightMenuWazaKoukaMsg(u32 msg, u32 val, u16 item) {
+     fightMsgctrlSetValue(0x10, val);
+     char* nm = GSmsgGetGSchar(itemGetStatus(0, item, 1, 0));
+     fightMsgctrlSetValue(0x29, (u32)nm);
+     fightMenuOpenMsg(msg);
+ }
++#endif
+ 
+ extern "C" u8 fightMenuYesNo() {
+     return menuSubOpenYesNoField() == 0;
+diff --git a/src/game/pxdvs/app/fight/fightSeq/fightSeqWazaseq.cpp b/src/game/pxdvs/app/fight/fightSeq/fightSeqWazaseq.cpp
+index 74fb8ac..6a4416b 100644
+--- a/src/game/pxdvs/app/fight/fightSeq/fightSeqWazaseq.cpp
++++ b/src/game/pxdvs/app/fight/fightSeq/fightSeqWazaseq.cpp
+@@ -1273,7 +1273,11 @@ void WS_JISIN(void) {
+     found = 0;
+     fight_seq_banme_buff = 0;
+     while (fight_seq_banme_buff < fight_seq_banme_max) {
++#ifdef XD_GUEST_MODEL
++        candidate = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData(fight_seq_banme_buff);
++#else
+         candidate = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData();
++#endif
+         if (candidate != 0 && fightOutPokemonCheckFightOut(candidate) != 0 && attacker != candidate) {
+             found = candidate;
+             break;
+@@ -1441,7 +1445,11 @@ void WS_OIUCHI_CHECK(void) {
+         cur = 0;
+         found = 0;
+         while (fight_seq_banme_buff < fight_seq_banme_max) {
++#ifdef XD_GUEST_MODEL
++            cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData(fight_seq_banme_buff);
++#else
+             cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData();
++#endif
+             if (cur != 0 && fightOutPokemonCheckFightOut(cur) != 0 && target != cur && fightOutPokemonIsAlly(target, cur) != 1 && (action = fightOutPokemon_GetFightActionBuffPtr(cur)) != 0 && fightActionCheckValid(action) != 0 && fightActionGetKindDataId(action) == 0x13 && (waza = fightOutPokemon_GetFightWazaPtr(cur), fightOutPokemon_GetUseWazaDataId(cur) == 0xe4) && targetId == (u16)fightWaza_GetTargetDataId(waza) && fightOutPokemonIsJoutaiDataId(cur, 8) != 1 && fightOutPokemonIsJoutaiDataId(cur, 7) != 1 && fightOutPokemon_GetNamakeFlag(cur) != 1) {
+                 found = cur;
+                 break;
+@@ -3676,7 +3684,11 @@ void WS_JIBAKU_LOOP(void) {
+     jump = *(u8**)(seq + 1);
+     fight_seq_banme_buff++;
+     while (fight_seq_banme_buff < fight_seq_banme_max) {
++#ifdef XD_GUEST_MODEL
++        cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData(fight_seq_banme_buff);
++#else
+         cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData();
++#endif
+         if (cur != 0 && fightOutPokemonCheckFightOut(cur) != 0 && (mode != 1 || attacker != cur)) {
+             found = cur;
+             break;
+@@ -3730,7 +3742,11 @@ void WS_JIBAKU_INIT(void) {
+             found = 0;
+             fight_seq_banme_buff = 0;
+             while (fight_seq_banme_buff < fight_seq_banme_max) {
++#ifdef XD_GUEST_MODEL
++                cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData(fight_seq_banme_buff);
++#else
+                 cur = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData();
++#endif
+                 if (cur != 0 && fightOutPokemonCheckFightOut(cur) != 0 && attacker != cur) {
+                     found = cur;
+                     break;
+@@ -3750,7 +3766,11 @@ void WS_JIBAKU_INIT(void) {
+         cur = 0;
+         fight_seq_banme_buff = 0;
+         while (fight_seq_banme_buff < fight_seq_banme_max) {
++#ifdef XD_GUEST_MODEL
++            found = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData(fight_seq_banme_buff);
++#else
+             found = (FightOutPokemon*)fightFloor_GetFightOutPokemonFromDefaultSortData();
++#endif
+             if (found != 0 && fightOutPokemonCheckFightOut(found) != 0) {
+                 cur = found;
+                 break;
+diff --git a/src/game/pxdvs/app/menu/menu.cpp b/src/game/pxdvs/app/menu/menu.cpp
+index 61d169b..3b78ed8 100644
+--- a/src/game/pxdvs/app/menu/menu.cpp
++++ b/src/game/pxdvs/app/menu/menu.cpp
+@@ -254,9 +254,15 @@ s32 menuGetLastError(void) {
+     return winSysWork.lastError;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++u8 menuGetOffScreenFlag(void) {
++    return menuOffScreenCheckEnable(0);
++}
++#else
+ void menuGetOffScreenFlag(void) {
+     menuOffScreenCheckEnable(0);
+ }
++#endif
+ 
+ void menuReleaseOffScreen(f32 time) {
+     menuOffScreenFadeSet(0.0f, time);
+@@ -446,9 +452,15 @@ s32 menuIsCheck(s32 id) {
+     return windowSearchID(id) != 0;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s32 menuOpen(s32 menu_id, u8 check_cursor) {
++    return menuOpenCustom(menu_id, windowGetActiveID(), 0, 0, check_cursor, 0);
++}
++#else
+ void menuOpen(s32 menu_id, u8 check_cursor) {
+     menuOpenCustom(menu_id, windowGetActiveID(), 0, 0, check_cursor, 0);
+ }
++#endif
+ 
+ s32 menuOpenCustom(s32 menu_id, s32 parent_id, s32* cursor_out, u32 close_flags, u8 check_cursor, s32 open_param, ...) {
+     va_list args;
+diff --git a/src/game/pxdvs/app/menu/winMsg.cpp b/src/game/pxdvs/app/menu/winMsg.cpp
+index 37c521d..d6e30b4 100644
+--- a/src/game/pxdvs/app/menu/winMsg.cpp
++++ b/src/game/pxdvs/app/menu/winMsg.cpp
+@@ -15,7 +15,11 @@ void menuCloseCustom(s32,s32,bool);
+ s32 menuOpenCustom(s32,s32,void *,s32,bool,s32,...);
+ void winMsgClose(bool);
+ s32 winMsgCheck();
++#ifdef XD_GUEST_MODEL
++s32 winMsgOpen(s8,void *,bool,bool);
++#else
+ void winMsgOpen(s8,void *,bool,bool);
++#endif
+ static u8 _winMsgOpenErrWin;
+ static s8 _winMsgType = -1;
+ static s16 menuPos = -2;
+@@ -106,11 +110,24 @@ void winMsgCloseFight(bool wait) { winMsgClose(wait); }
+ u8 winMsgCloseCheckFight() { return ((static_cast<u32>(static_cast<s8>(winMsgCheck()))>>31)^1); }
+ void winMsgOpenFightNoWait(void *message,bool wait,bool option) { _winMsgOpenSub(4,message,wait,option,1,0,0); }
+ void winMsgOpenFight2(void *message,bool wait,bool option,bool special) { _winMsgOpenSub(4,message,wait,option,0,0,special); }
++#ifdef XD_GUEST_MODEL
++s32 winMsgOpen(s8 type,void *message,bool wait,bool option);
++s32 winMsgOpenFight(void *message,bool wait,bool option) { return winMsgOpen(4,message,wait,option); }
++#else
+ void winMsgOpenFight(void *message,bool wait,bool option) { winMsgOpen(4,message,wait,option); }
++#endif
+ s8 winMsgCheckField() { return winMsgCheck(); }
+ void winMsgCloseField(bool wait) { winMsgClose(wait); }
++#ifdef XD_GUEST_MODEL
++s32 winMsgOpenFieldWithSE(void *message,bool wait,bool option,u8 sound) { return _winMsgOpenSub(3,message,wait,option,0,sound,0); }
++#else
+ void winMsgOpenFieldWithSE(void *message,bool wait,bool option,u8 sound) { _winMsgOpenSub(3,message,wait,option,0,sound,0); }
++#endif
++#ifdef XD_GUEST_MODEL
++s32 winMsgOpenField(void *message,bool wait,bool option) { return _winMsgOpenSub(3,message,wait,option,0,0,0); }
++#else
+ void winMsgOpenField(void *message,bool wait,bool option) { _winMsgOpenSub(3,message,wait,option,0,0,0); }
++#endif
+ s32 winMsgCheck() {
+     tagWINDOW_WORK *window=windowSearchID(_winMsgGetMenuID(_winMsgType));
+     if(window==0) return -1;
+@@ -128,7 +145,11 @@ void winMsgClose(bool wait) {
+     _winMsgType=-1;
+ }
+ void winMsgOpenWithSE(s8 type,void *message,bool wait,bool option,u8 sound) { _winMsgOpenSub(type,message,wait,option,0,sound,0); }
++#ifdef XD_GUEST_MODEL
++s32 winMsgOpen(s8 type,void *message,bool wait,bool option) { return _winMsgOpenSub(type,message,wait,option,0,0,0); }
++#else
+ void winMsgOpen(s8 type,void *message,bool wait,bool option) { _winMsgOpenSub(type,message,wait,option,0,0,0); }
++#endif
+ }
+ static s32 _winMsgOpenSub(s8 type,void *message,bool wait,bool option,bool background,u8 sound,bool special) {
+     u8 flags=0;
+diff --git a/src/game/pxdvs/app/people/peopleBios.cpp b/src/game/pxdvs/app/people/peopleBios.cpp
+index fe3791f..2178045 100644
+--- a/src/game/pxdvs/app/people/peopleBios.cpp
++++ b/src/game/pxdvs/app/people/peopleBios.cpp
+@@ -8,7 +8,11 @@ void* GSmemAllocClr(u32);
+ void GScolsys2HumanEnable(s32, u8);
+ void peopleFreeWalkList(u32, u32);
+ void* getHeroPtr__4HeroFv();
++#ifdef XD_GUEST_MODEL
++u32 getFollowerGrpID__4HeroFv(void*);
++#else
+ u32 getFollowerGrpID__4HeroFv();
++#endif
+ u32 getFollowerResID__4HeroFv(void*);
+ static s32 _people_num;
+ static tagPeopleWork* _pPeopleWorkTop;
+@@ -233,7 +237,12 @@ void peopleBiosAllocWork(s32 count) {
+ u8 isAnimBlend__13tagPeopleWorkCFv(tagPeopleWork* work) { return work->animationBlend; }
+ bool isFollower__13tagPeopleWorkCFv(tagPeopleWork* work) {
+     void* hero = getHeroPtr__4HeroFv();
++#ifdef XD_GUEST_MODEL
++    // Retail calls getFollowerGrpID with r3 still holding getHeroPtr's result.
++    if (work->group == getFollowerGrpID__4HeroFv(hero) && work->resource == getFollowerResID__4HeroFv(hero)) return true;
++#else
+     if (work->group == getFollowerGrpID__4HeroFv() && work->resource == getFollowerResID__4HeroFv(hero)) return true;
++#endif
+     return false;
+ }
+ bool isHero__13tagPeopleWorkCFv(tagPeopleWork* work) { return work->resource == 100; }
+diff --git a/src/game/pxdvs/app/pokemon/pokemonRelive.cpp b/src/game/pxdvs/app/pokemon/pokemonRelive.cpp
+index 347db4d..6af8e2c 100644
+--- a/src/game/pxdvs/app/pokemon/pokemonRelive.cpp
++++ b/src/game/pxdvs/app/pokemon/pokemonRelive.cpp
+@@ -518,12 +518,22 @@ static s32 reliveCeremonyAll__FlP7PokemonUl(s32 arg0, void *arg1, s32 arg2) {
+         return var_r30;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++// Retail leaves reliveCeremonyAll's result in r3, and menuHologram stores it.
++s32 reliveCeremonyFromHologram__FP7PokemonUl(void *arg0, s32 arg1) {
++    u8 sp8[12];
++
++    menuPtStopSound__FP15MenuPtWorkSound(sp8);
++    return reliveCeremonyAll__FlP7PokemonUl(1, arg0, arg1);
++}
++#else
+ void reliveCeremonyFromHologram__FP7PokemonUl(void *arg0, s32 arg1) {
+     u8 sp8[12];
+ 
+     menuPtStopSound__FP15MenuPtWorkSound(sp8);
+     reliveCeremonyAll__FlP7PokemonUl(1, arg0, arg1);
+ }
++#endif
+ 
+ void reliveMain(void) {
+     reliveCeremonyAll__FlP7PokemonUl(0, mParameter, 0);
+diff --git a/src/game/pxdvs/app/script/objHero.cpp b/src/game/pxdvs/app/script/objHero.cpp
+index fd712ed..d399f05 100644
+--- a/src/game/pxdvs/app/script/objHero.cpp
++++ b/src/game/pxdvs/app/script/objHero.cpp
+@@ -46,8 +46,16 @@ int AppScript::cmpHero(int method,GSscript::tigaVariant *args,GSscript::tigaVari
+     case 0x33:R(isReliveReadyPokemonExist__11CReliveHallFv(getPointer__11CReliveHallFv()));break;
+     case 0x34:R(isPokemonFull__5PCBOXFv(getPointer__5PCBOXFv()));break;
+     case 0x35:R(getLegendPokemonSize__4HeroCFv(hero));break;
++#ifdef XD_GUEST_MODEL
++    case 0x37:((void (*)(void*))scriptStoreTemochiPokemon)(hero);break;
++#else
+     case 0x37:scriptStoreTemochiPokemon();break;
++#endif
++#ifdef XD_GUEST_MODEL
++    case 0x38:R(((u8 (*)(void*))scriptCheckTemochiPokemon)(hero));break;
++#else
+     case 0x38:R(scriptCheckTemochiPokemon());break;
++#endif
+     case 0x39:recoveryEventCommon(I(1));break;
+     case 0x3A:
+         for(u16 i=0;i<6;++i)parts[i]=appScriptGetInt(heroScriptArray(&args[2])->get(i));
+diff --git a/src/game/pxdvs/app/script/script.cpp b/src/game/pxdvs/app/script/script.cpp
+index 9314202..36d2eab 100644
+--- a/src/game/pxdvs/app/script/script.cpp
++++ b/src/game/pxdvs/app/script/script.cpp
+@@ -611,12 +611,23 @@ s32 scriptHeroCtrlElevator(u32 a, u32 b, u16 c, u32 mode) {
+     return floorEventCtrlElevatorFollower(a, b, c, mode);
+ }
+ 
++#ifdef XD_GUEST_MODEL
++u8 scriptCheckHizukiFollow() {
++    u32 group;
++    u32 resource;
++    Hero* hero = Hero::getHeroPtr();
++    u8 found = heroMoveGetResID(&group, &resource, hero->getFollowerID());
++    if (found) return heroMoveChkHinderClear(hero->getFollowerID());
++    return found;
++}
++#else
+ void scriptCheckHizukiFollow() {
+     u32 group;
+     u32 resource;
+     Hero* hero = Hero::getHeroPtr();
+     if (heroMoveGetResID(&group, &resource, hero->getFollowerID())) heroMoveChkHinderClear(hero->getFollowerID());
+ }
++#endif
+ 
+ s32 scriptLighgtWaitMotion(u32 id, s32 wait) {
+     void* light = GSresGetResourceAllGroup(id);
+@@ -664,9 +675,15 @@ void scriptLightSetDisp(u32 id, s32 disp) {
+     }
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s32 scriptSetMemoFlag() {
++    return memoDataSetMemoFlag(0);
++}
++#else
+ void scriptSetMemoFlag() {
+     memoDataSetMemoFlag(0);
+ }
++#endif
+ 
+ void scriptPartyChange(u8 join) {
+     Hero::getHeroPtr();
+@@ -1043,9 +1060,15 @@ s16 scriptCatchPokemon(u8 kind) {
+     return -2;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++void scriptPlayPokemonNakigoe(u16 id) {
++    ((void (*)(u32))etctoolSetPokemonNakigoe)(id);
++}
++#else
+ void scriptPlayPokemonNakigoe() {
+     etctoolSetPokemonNakigoe();
+ }
++#endif
+ 
+ u32 scriptGetPokemonNickName(s32 index) {
+     if (index >= 6) return 0;
+@@ -1091,17 +1114,29 @@ u16 scriptGetPokemonNum() {
+     return (u32)count;
+ }
+ 
++#ifdef XD_GUEST_MODEL
++s32 scriptFloorCharSetPos(s32 id, f32 x, f32 y, f32 z) {
++#else
+ s32 scriptFloorCharSetPos(f32 x, f32 y, f32 z) {
++#endif
+     GSvec pos;
+     pos.param1 = x;
+     pos.param2 = y;
+     pos.param3 = z;
++#ifdef XD_GUEST_MODEL
++    floorCharacterBiosSetPos(((void* (*)(s32))floorCharacterBiosGetCurrentPtr)(id), &pos);
++#else
+     floorCharacterBiosSetPos(floorCharacterBiosGetCurrentPtr(), &pos);
++#endif
+     return 1;
+ }
+ 
+ s32 scriptFloorCharSetDisp(u32 id, s32 disp) {
++#ifdef XD_GUEST_MODEL
++    floorCharacterBiosSetVisibility(((void* (*)(s32))floorCharacterBiosGetCurrentPtr)(id), disp != 0);
++#else
+     floorCharacterBiosSetVisibility(floorCharacterBiosGetCurrentPtr(), disp != 0);
++#endif
+     return 1;
+ }
+ 
+diff --git a/src/game/pxdvs/app/sound/sound.cpp b/src/game/pxdvs/app/sound/sound.cpp
+index b1ed5b1..645b568 100644
+--- a/src/game/pxdvs/app/sound/sound.cpp
++++ b/src/game/pxdvs/app/sound/sound.cpp
+@@ -7,9 +7,17 @@ extern SoundData *snd_data;extern u32 *snd_data_number;
+ extern SoundWaveData *snd_wave_data;extern u32 *snd_wave_data_number;
+ static u32 soundPlayEnvID,soundPlayID;
+ extern "C" {
++#ifdef XD_GUEST_MODEL
++void GSfsysReadWait(u32);void GSlogWrite(const char*,...);u8 GSsndCheckEnv(u32);u8 GSsndCheckSE(u32);u8 GSsndCheckStream(u32);s32 GSsndClose(u32);void GSsndContinue(u32,u32,u32);s32 GSsndCreateEmitter(u32,f32 *);s32 GSsndCreateListener(f32 *);s32 GSsndGetStatus(u32);u32 GSsndGetVolume(u32);void GSsndOpenWaveDVD(u32,u32,u32,u32,u32,u32,u32);void GSsndPause(u32,u32,u32);s32 GSsndPlayVolume(u32,s32,s32,u32);s32 GSsndSetOriginalVolume(u32,u32,u32);void GSsndStop(u32,u32,u32);void GSthreadSwitch();
++#else
+ void GSfsysReadWait(u32);void GSlogWrite(const char*,...);u8 GSsndCheckEnv(u32);u8 GSsndCheckSE(u32);u8 GSsndCheckStream(u32);s32 GSsndClose(u32);void GSsndContinue(u32,u32,u32);s32 GSsndCreateEmitter(u32,f32 *);s32 GSsndCreateListener(f32 *);s32 GSsndGetStatus(u32);u32 GSsndGetVolume(u32);void GSsndOpenWaveDVD(u32,u32,u32,u32,u32,u32,u32);void GSsndPause(u32,u32,u32);s32 GSsndPlayVolume(u32,s32,s32,u32);void GSsndSetOriginalVolume(u32,u32,u32);void GSsndStop(u32,u32,u32);void GSthreadSwitch();
++#endif
+ static u8 _soundCheckActive(u32);static void _soundCloseFastFadeout(u32);static void _soundFadeout(u32,s32,s32);static s32 _soundOpenPlay(u32,s32,s32,s32);static void _soundWait(u32);
++#ifdef XD_GUEST_MODEL
++void soundPlayWait(u32);s32 soundSetVolumeID(u32,u32,u32);s32 soundStop(u32,u32);
++#else
+ void soundPlayWait(u32);void soundSetVolumeID(u32,u32,u32);s32 soundStop(u32,u32);
++#endif
+ u8 soundCheckEnv(u32 id){return GSsndCheckEnv(id);}
+ u32 soundGetEnvID(){return soundPlayEnvID;}
+ u32 soundGetBGMID(){return soundPlayID;}
+@@ -20,11 +28,21 @@ u32 soundPauseBGMEX(u32 ms,u8 wait){u32 id=soundGetBGMID();if(id!=0xFFFFFFFF){GS
+ void soundOpenWave(u32 id){if(*snd_wave_data_number>id){SoundWaveData *p=snd_wave_data+id;GSsndOpenWaveDVD(id,p->path,0,p->a,p->b,p->c,p->d);}}
+ s32 soundOpenPlayME(u32 id,s32 a,s32 b){u32 old=soundPauseBGMEX(50,1);s32 result=soundPlayME(id,a,b);soundContinueBGMEX(old,500,1);return result;}
+ u32 soundGetVolume(u32 id){return GSsndGetVolume(id);}
++#ifdef XD_GUEST_MODEL
++s32 soundSetVolumeID(u32 id,u32 time,u32 volume);
++s32 soundSetVolume(u32 volume,u32 time){return soundSetVolumeID(soundGetBGMID(),time,volume);}
++s32 soundSetVolumeID(u32 id,u32 time,u32 volume){return GSsndSetOriginalVolume(id,time,volume);}
++#else
+ void soundSetVolume(u32 volume,u32 time){soundSetVolumeID(soundGetBGMID(),time,volume);}
+ void soundSetVolumeID(u32 id,u32 time,u32 volume){GSsndSetOriginalVolume(id,time,volume);}
++#endif
+ u8 soundCreateListener(){f32 p[3];p[0]=0.0f;p[1]=0.0f;p[2]=0.0f;s32 result=GSsndCreateListener(p);return (u32)(result|-result)>>31;}
+ u8 soundCreateEmitter(u32 id,f32 x,f32 y,f32 z){f32 p[3];p[0]=x;p[1]=y;p[2]=z;s32 result=GSsndCreateEmitter(id,p);return (u32)(result|-result)>>31;}
++#ifdef XD_GUEST_MODEL
++s32 soundStopEnv(u32 time){return soundStop(soundPlayEnvID,time);}
++#else
+ void soundStopEnv(u32 time){soundStop(soundPlayEnvID,time);}
++#endif
+ s32 soundStop(u32 id,u32 time){
+  if(id==0 || id>=*snd_data_number)return 0;
+  s32 bgm=0;if(soundPlayID==id){bgm=1;soundPlayID=0;}if(soundPlayEnvID==id){bgm=0;soundPlayEnvID=0;}

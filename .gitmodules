@@ -8,3 +8,6 @@
 	path = lib/xd-decomp
 	url = https://github.com/DonovanMontoya/xd-decomp.git
 	update = none
+[submodule "lib/aurora"]
+	path = lib/aurora
+	url = https://github.com/encounter/aurora.git

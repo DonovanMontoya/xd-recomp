@@ -1,0 +1,100 @@
+diff --git a/src/game/floorLayerConfig.cpp b/src/game/floorLayerConfig.cpp
+index fa42760..d933b36 100644
+--- a/src/game/floorLayerConfig.cpp
++++ b/src/game/floorLayerConfig.cpp
+@@ -178,7 +178,15 @@ extern "C" void __sinit_floorLayerConfig_cpp() {
+ }
+ 
+ // Register the layer-name initialization with runtime startup.
+-__declspec(section ".ctors") static void (*const floorLayerInitializers[])(void) = {
++
++#ifdef XD_GUEST_MODEL
++/* MWCC places these in .ctors for __init_cpp; keep them for the port's
++   constructor registration. */
++__attribute__((used, section(".ctors")))
++#else
++__declspec(section ".ctors")
++#endif
++ static void (*const floorLayerInitializers[])(void) = {
+     __sinit_floorLayerConfig_cpp,
+ };
+ 
+diff --git a/src/game/menuTop.cpp b/src/game/menuTop.cpp
+index 2de1834..4df6534 100644
+--- a/src/game/menuTop.cpp
++++ b/src/game/menuTop.cpp
+@@ -385,7 +385,15 @@ void menuTopSetInitCursor(s32 n){_menuTopSelectCursor=n;}
+ 
+ void __sinit_menuTop_cpp(){}
+ 
+-__declspec(section ".ctors") static void (*const menuTopInitializers[])(void) = {
++
++#ifdef XD_GUEST_MODEL
++/* MWCC places these in .ctors for __init_cpp; keep them for the port's
++   constructor registration. */
++__attribute__((used, section(".ctors")))
++#else
++__declspec(section ".ctors")
++#endif
++ static void (*const menuTopInitializers[])(void) = {
+     __sinit_menuTop_cpp,
+ };
+ 
+diff --git a/src/game/pxdvs/app/fight/fight.cpp b/src/game/pxdvs/app/fight/fight.cpp
+index e46c739..dc17cdb 100644
+--- a/src/game/pxdvs/app/fight/fight.cpp
++++ b/src/game/pxdvs/app/fight/fight.cpp
+@@ -449,6 +449,14 @@ void fightDataRewrite() {
+ }
+ 
+ // Register the retail startup routine with the runtime initialization table.
+-__declspec(section ".ctors") static void (*const fightInitializers[])(void) = {
++
++#ifdef XD_GUEST_MODEL
++/* MWCC places these in .ctors for __init_cpp; keep them for the port's
++   constructor registration. */
++__attribute__((used, section(".ctors")))
++#else
++__declspec(section ".ctors")
++#endif
++ static void (*const fightInitializers[])(void) = {
+     __sinit_fight_cpp,
+ };
+diff --git a/src/game/pxdvs/app/floor/floor.cpp b/src/game/pxdvs/app/floor/floor.cpp
+index 05c0eed..9bc8557 100644
+--- a/src/game/pxdvs/app/floor/floor.cpp
++++ b/src/game/pxdvs/app/floor/floor.cpp
+@@ -1734,6 +1734,14 @@ extern "C" void floorGetLightInfo(u32 *a, u32 *b) {
+     if (b) *b = _floorChangeInfo.lightB;
+ }
+ 
+-__declspec(section ".ctors") static void (*const floorInitializers[])() = {
++
++#ifdef XD_GUEST_MODEL
++/* MWCC places these in .ctors for __init_cpp; keep them for the port's
++   constructor registration. */
++__attribute__((used, section(".ctors")))
++#else
++__declspec(section ".ctors")
++#endif
++ static void (*const floorInitializers[])() = {
+     __sinit_floor_cpp,
+ };
+diff --git a/src/game/pxdvs/app/floor/floorsound.cpp b/src/game/pxdvs/app/floor/floorsound.cpp
+index b838092..403c995 100644
+--- a/src/game/pxdvs/app/floor/floorsound.cpp
++++ b/src/game/pxdvs/app/floor/floorsound.cpp
+@@ -112,4 +112,12 @@ inline u8 FloorBgmMask::isEnable(){return enable;}
+ }
+ 
+ 
+-__declspec(section ".ctors") static void (*const floorSoundInitializers[])(void)={__sinit_floorsound_cpp};
++
++#ifdef XD_GUEST_MODEL
++/* MWCC places these in .ctors for __init_cpp; keep them for the port's
++   constructor registration. */
++__attribute__((used, section(".ctors")))
++#else
++__declspec(section ".ctors")
++#endif
++ static void (*const floorSoundInitializers[])(void)={__sinit_floorsound_cpp};

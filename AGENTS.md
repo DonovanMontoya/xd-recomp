@@ -107,9 +107,24 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 - `docs/native-port.md` is the plan and measured baseline. The port uses the guest
   model: `scripts/port_guest.py` compiles unmodified xd-decomp (pinned at
   `lib/xd-decomp`, `update = none`) with Clang for `powerpc-unknown-eabi` and
-  `port/tools/xdlower` lowers that IR to host code over a 4 GiB guest window. It does
-  not link, boot or render yet; the recomp stays the playable path until parity is
-  measured. Report census, boot and frame results, never only compilation.
+  `port/tools/xdlower` lowers that IR to host code over a 4 GiB guest window.
+  `port_guest.py link` builds `xd-native` (Linux; Windows with `--host-triple
+  x86_64-pc-windows-msvc`), and the bridge in `port/render` forwards GP commands to
+  Aurora. Guest code uses the System V convention on Windows x86-64, because the
+  decomp calls through mismatched prototypes. Measured: opening battle to the lab
+  with all play options on Linux and on Windows D3D12, and a lab save/reload round
+  trip on Windows. Windows runs so far used the WARP software adapter. Mac, a full
+  playthrough and parity are unmeasured, and the recomp stays the default path until
+  parity is measured. Report census, boot and frame results, never only
+  compilation.
+- Guest patches live in `port/patches/xd-decomp-guest` (`port_tree.py --series guest`).
+  Play options are host-side (`port/src/host/options.cpp`; `native.ini` in the user
+  directory, default `build/user/native`). Never change guest source for an option.
+  Test runs use a copy of the card (`--card-a`) and their own `--user` directory.
+- Guest time follows VI retraces by default (virtual clock, busy-retrace hold in
+  `port/src/host/vi.cpp`). Keep it that way: with host time, host stalls become
+  long game frames, and XD's own wall test then lets the player tunnel through
+  the lab elevator door. Use `--deterministic` for reproducible gameplay tests.
 - Never edit `lib/xd-decomp`. Decomp edits are ordered patches in
   `port/patches/xd-decomp`, applied by `scripts/port_tree.py` to `build/port/decomp`.
   Guest-model edits are MWCC dialect fixes only, guarded by `XD_GUEST_MODEL`;
