@@ -25,4 +25,21 @@ inline bool fullscreen_corners(std::span<const Point> points) {
   }
   return minx<-.96f && maxx>.96f && miny<-.96f && maxy>.96f;
 }
+// Quads that cover the screen between them, tiled or as layers. The area test rejects
+// a batch that only reaches the corners.
+inline bool fullscreen_quads(std::span<const Point> points) {
+  if(points.empty() || points.size()%4!=0)return false;
+  float minx=100,miny=100,maxx=-100,maxy=-100,area=0;
+  for(std::size_t q=0;q<points.size();q+=4) {
+    float twice=0;
+    for(std::size_t i=0;i<4;i++) {
+      const Point& p=points[q+i];const Point& n=points[q+(i+1)%4];
+      if(!std::isfinite(p.x) || !std::isfinite(p.y) || std::abs(p.x)>1.5f || std::abs(p.y)>1.5f)return false;
+      minx=std::min(minx,p.x);maxx=std::max(maxx,p.x);miny=std::min(miny,p.y);maxy=std::max(maxy,p.y);
+      twice+=p.x*n.y-n.x*p.y;
+    }
+    area+=std::abs(twice)/2;
+  }
+  return minx<-.96f && maxx>.96f && miny<-.96f && maxy>.96f && area>=.96f*(maxx-minx)*(maxy-miny);
+}
 }

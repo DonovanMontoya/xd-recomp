@@ -74,8 +74,8 @@ struct Cached {
     u32 version = 0;
 };
 
-// Widescreen (preview) state. Only used when XdrConfig.widescreen is set; with it
-// off, the bridge forwards the command stream exactly as before.
+// Per-draw projection, viewport and scissor state. It drives widescreen (preview, only
+// when XdrConfig.widescreen is set) and tall off-screen passes (always).
 struct Wide {
     float scale = 1.0f;          // (4/3) / content framebuffer aspect; 1: inactive
     float aspect = 4.0f / 3.0f;  // content framebuffer aspect
@@ -90,6 +90,7 @@ struct Wide {
     std::unordered_set<u32> copy_dests;  // EFB copy destinations (physical)
     struct Rect { float left, top, width, height; };
     std::vector<Rect> remapped;          // logical viewports remapped since the last EFB copy
+    float tall_extent = 0.0f;            // bottom of a viewport past the 480 lines, since the last copy
     bool logged_first = false;
     // Counters for the current report interval.
     u64 world = 0, ui = 0, full_ui = 0, full_world = 0, vp_remaps = 0, scissor_remaps = 0, copy_remaps = 0,
@@ -437,6 +438,9 @@ void poll_capture()
 }
 
 
+// Lines Aurora's logical framebuffer has. Retail's EFB has 528: see wide_fit_tall().
+constexpr s32 kEfbLines = 480;
+
 void wide_frame();
 void wide_copy_source(s32& left, s32 top, s32& width, s32 height);
 
@@ -454,7 +458,7 @@ void next_frame()
     // a first-time compile stalls a frame instead of dropping geometry from it.
     AuroraSetDrawsBlocking(!g.async_shaders);
     poll_capture();
-    if (g.widescreen) wide_frame();
+    wide_frame();
 }
 
 void efb_copy(u32 value)
@@ -480,14 +484,20 @@ void efb_copy(u32 value)
     const u32 dest = (g.bp[0x4B] & 0xFFFFFF) << 5;
     const u8* data = host(dest, 32);
     if (!data) return;
-    s32 src_left = left, src_width = width;
+    s32 src_left = left, src_top = top, src_width = width, src_height = height;
+    if (g.wide.tall_extent > 0.0f && top + height > kEfbLines) {
+        const float f = float(kEfbLines) / g.wide.tall_extent;
+        src_top = s32(std::lround(float(top) * f));
+        src_height = std::clamp(s32(std::lround(float(top + height) * f)), src_top + 1, kEfbLines) - src_top;
+    }
+    g.wide.tall_extent = 0.0f;
     if (g.widescreen) {
         wide_copy_source(src_left, top, src_width, height);
         if (g.wide.copy_dests.size() > 4096) g.wide.copy_dests.clear();
         g.wide.copy_dests.insert(dest);
     }
     aurora_cmd(GX_AURORA_LOAD_COPY_SRC);
-    put32(u32(src_left)), put32(u32(top)), put32(u32(src_width)), put32(u32(height));
+    put32(u32(src_left)), put32(u32(src_top)), put32(u32(src_width)), put32(u32(src_height));
     aurora_cmd(GX_AURORA_LOAD_COPY_DST);
     put32(dw), put32(dh), put32(copy_format(value, g.bp[0x43])), put8(0);
     aurora_cmd(GX_AURORA_LOAD_COPY_DEST);
@@ -516,7 +526,7 @@ void efb_copy(u32 value)
 //  - Screen-space orthographic 2D (logical 640-wide extent, full-width viewport) stays
 //    4:3 in the centre too, except full-surface quads. Other orthographic draws
 //    (shadow textures in partial viewports, copy passes, the perf bar) are unchanged.
-// With widescreen off none of this runs, and the stream reaching Aurora is unchanged.
+// With widescreen off the scale is 1 and none of these rules apply.
 
 constexpr float kLogicalCentre = 320.0f;  // the port's EFB is the logical 640x480 frame
 constexpr float kOriginalAspect = 4.0f / 3.0f;
@@ -552,12 +562,13 @@ void wide_frame()
     Wide& w = g.wide;
     u32 width = 0, height = 0;
     AuroraGetRenderSize(&width, &height);
-    if (width && height) {
+    if (g.widescreen && width && height) {
         w.aspect = float(width) / float(height);
         w.scale = w.aspect > kOriginalAspect + 0.01f ? kOriginalAspect / w.aspect : 1.0f;
     }
     w.remapped.clear();
-    const u32 interval = wide_report_interval();
+    w.tall_extent = 0.0f;
+    const u32 interval = g.widescreen ? wide_report_interval() : 0;
     if (interval && g.frame - w.report_frame >= interval) {
         std::fprintf(stderr,
                      "[xd-wide] frames %u-%u (content %ux%u, scale %.4f): %llu draws, %llu world widened, %llu UI "
@@ -692,17 +703,23 @@ bool wide_clip(const u8* vtx, u32 fmt, float clip[3])
     return true;
 }
 
-bool wide_fullscreen_quad(const u8* vertices, u32 count, u32 vertex, u32 fmt)
+bool wide_fullscreen_quad(const u8* vertices, u32 count, u32 vertex, u32 fmt, bool quads)
 {
-    if (count != 4 && count != 6) return false;
-    xd::wide::Point corners[6];
+    // A batch of quads (the opening cinematic's blur draws its layers this way) can
+    // cover the screen together. Only untextured or EFB-copy draws qualify: a batch
+    // of sprites is ordinary 2D.
+    const bool batch = quads && count > 4 && count % 4 == 0 && count <= 64;
+    if (count != 4 && count != 6 && !batch) return false;
+    if (batch && !wide_surface_candidate()) return false;
+    xd::wide::Point corners[64];
     for (u32 v = 0; v < count; v++) {
         float clip[3];
         if (!wide_clip(vertices + v * vertex, fmt, clip)) return false;
         if (!std::isfinite(clip[0]) || !std::isfinite(clip[1]) || std::abs(clip[2]) < 0.0001f) return false;
         corners[v] = {clip[0] / clip[2], clip[1] / clip[2]};
     }
-    return xd::wide::fullscreen_corners(std::span<const xd::wide::Point>(corners, count));
+    const std::span<const xd::wide::Point> points(corners, count);
+    return batch ? xd::wide::fullscreen_quads(points) : xd::wide::fullscreen_corners(points);
 }
 
 constexpr float kRetailZ = 16777216.0f, kAuroraZ = 16777215.0f;
@@ -758,6 +775,31 @@ bool wide_compress_scissor(u32 s[2])
     return true;
 }
 
+// Off-screen passes may use all 528 lines of the retail EFB: XD draws shadow textures in
+// a 512x512 viewport. Aurora's logical framebuffer ends at line 480, which would cut off
+// the bottom of the texture, including the empty border that stops a shadow from
+// smearing across the ground when the texture is clamped. Such a pass is squeezed
+// vertically into the 480 lines, and efb_copy() reads the squeezed rectangle back at the
+// texture's full size.
+void wide_fit_tall(float vp[6], u32 s[2])
+{
+    Wide& w = g.wide;
+    if (!w.have_vp) return;
+    const float height = -2.0f * w.vp[1], top = w.vp[4] - 342.0f - height / 2.0f, extent = top + height;
+    if (top < -1.0f || extent < float(kEfbLines) + 1.0f || extent > 1024.0f) return;
+    const float f = float(kEfbLines) / extent;
+    vp[1] *= f;
+    vp[4] = 342.0f + (vp[4] - 342.0f) * f;
+    const u32 hy = (0u - ((g.bp[0x59] >> 10) & 0x3FF)) & 0x3FF;
+    const s32 offset = s32(hy << 23) >> 22;
+    const s32 first = std::max(s32(s[0] & 0x7FF) + offset, 0), end = s32(s[1] & 0x7FF) + offset + 1;
+    // Round inwards, so a border the scissor protects stays empty.
+    const s32 t = s32(std::ceil(float(first) * f)), b = s32(std::floor(float(end) * f));
+    s[0] = (s[0] & ~0x7FFu) | u32(std::clamp(t - offset, 0, 0x7FF));
+    s[1] = (s[1] & ~0x7FFu) | u32(std::clamp(b - 1 - offset, 0, 0x7FF));
+    w.tall_extent = std::max(w.tall_extent, extent);
+}
+
 // XDR_WIDE_TRACE=N logs the classification of every draw in frame N.
 u32 wide_trace_frame()
 {
@@ -808,7 +850,7 @@ bool wide_ortho_ui()
     return on;
 }
 
-void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex)
+void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads)
 {
     const char* kind = "unchanged";
     Wide& w = g.wide;
@@ -829,7 +871,7 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex)
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             if (wide_ortho_ui() && full_width && width > 600.0f && width < 700.0f) {
-                if (wide_fullscreen_quad(vertices, count, vertex, fmt)) {
+                if (wide_fullscreen_quad(vertices, count, vertex, fmt, quads)) {
                     w.full_ortho++;
                     kind = "full-ortho";
                 } else {
@@ -851,7 +893,7 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex)
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             bool keep43 = false;
-            if (wide_surface_candidate() && wide_fullscreen_quad(vertices, count, vertex, fmt)) {
+            if (wide_surface_candidate() && wide_fullscreen_quad(vertices, count, vertex, fmt, quads)) {
                 (ui ? w.full_ui : w.full_world)++;
                 kind = ui ? "full-ui" : "full-world";
             } else if (full_width) {
@@ -885,6 +927,7 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex)
             if (keep43 && wide_compress_scissor(scissor)) w.scissor_remaps++;
         }
     }
+    wide_fit_tall(vp, scissor);
     if (g.frame == wide_trace_frame()) wide_trace(kind, fmt, vertices, count, vertex);
     if (std::memcmp(proj, w.sent_proj, sizeof(proj)) != 0) wide_emit_projection(proj);
     if (w.have_vp && std::memcmp(vp, w.sent_vp, sizeof(vp)) != 0) wide_emit_viewport(vp);
@@ -973,11 +1016,9 @@ void load_bp(u32 value)
     }
     case 0x20:
     case 0x21:
-        if (g.widescreen) {
-            // Aurora may hold a remapped scissor: write the guest's value whole.
-            put8(GX_LOAD_BP_REG), put32(0xFEFFFFFFu);
-            g.wide.sent_scissor[reg - 0x20] = full;
-        }
+        // Aurora may hold a remapped scissor: write the guest's value whole.
+        put8(GX_LOAD_BP_REG), put32(0xFEFFFFFFu);
+        g.wide.sent_scissor[reg - 0x20] = full;
         put8(GX_LOAD_BP_REG), put32(full);
         return;
     default:
@@ -1035,7 +1076,7 @@ void draw(const u8* bytes, u32 size)
     }();
     if (skip_vat == fmt) return;
     emit_textures();
-    if (g.widescreen) wide_prepare(fmt, bytes + 3, count, vertex);
+    wide_prepare(fmt, bytes + 3, count, vertex, (bytes[0] & 0xF8) == GX_QUADS);
     g.out.insert(g.out.end(), bytes, bytes + size);
     flush();
     g.stats.draws++;
@@ -1087,7 +1128,7 @@ void command(const u8* bytes, u32 size)
         return;
     }
     case 0x10: {
-        if (g.widescreen) wide_xf(bytes, size);
+        wide_xf(bytes, size);
         // Retail GX encodes the viewport with a 342 pixel origin and a 2^24 Z
         // scale; Aurora decodes it with 340 and 2^24-1, which puts the far plane
         // past 1.0 and makes WebGPU reject every draw. Re-encode it in Aurora's
@@ -1124,7 +1165,7 @@ void command(const u8* bytes, u32 size)
         const u32 array = 12 + (op - 0x20) / 8;
         const u32 index = be16(bytes + 1), words = (be16(bytes + 3) >> 12) + 1;
         ensure_array(array, index * std::max(1u, g.array_stride[array]) + words * 4);
-        if (g.widescreen && array == 12) wide_xf_indexed(bytes);
+        if (array == 12) wide_xf_indexed(bytes);
         g.out.insert(g.out.end(), bytes, bytes + size);
         return;
     }

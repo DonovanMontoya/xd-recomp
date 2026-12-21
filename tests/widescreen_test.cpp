@@ -26,4 +26,9 @@ int main() {
   auto invalid=fade;invalid[0].x=std::numeric_limits<float>::quiet_NaN();assert(!fullscreen_corners(invalid));
   auto collapsed=fade;for(auto& p:collapsed)p.x=1;assert(!fullscreen_corners(collapsed));
   assert(!fullscreen_corners(std::span(fade.data(),3)));
+  // Two quads that split the screen, and the same batch with a gap between them.
+  std::array<Point,8> halves{{{-1,1},{0,1},{0,-1},{-1,-1},{0,1},{1,1},{1,-1},{0,-1}}};
+  assert(xd::wide::fullscreen_quads(halves));
+  auto gap=halves;gap[1].x=gap[2].x=-.5f;assert(!xd::wide::fullscreen_quads(gap));
+  assert(!xd::wide::fullscreen_quads(std::span(halves.data(),6)));
 }
