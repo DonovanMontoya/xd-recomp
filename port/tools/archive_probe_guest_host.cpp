@@ -16,27 +16,27 @@ uint32_t result_block;
 
 } // namespace
 
-extern "C" int xdg_archive_probe_guest(uint32_t src, uint32_t size, uint32_t out);
+extern "C" XD_GUEST_ABI int xdg_archive_probe_guest(uint32_t src, uint32_t size, uint32_t out);
 
 // Guest C library and SDK functions the parser calls. MSL's string.c uses
 // MWCC lvalue casts that Clang rejects, so the probe supplies these over guest
 // memory from the host. OSReport is variadic: its last argument is the guest
 // address of the PowerPC-layout argument area.
-extern "C" void xdg_OSReport(uint32_t, uint32_t) {}
+extern "C" XD_GUEST_ABI void xdg_OSReport(uint32_t, uint32_t) {}
 
-extern "C" uint32_t xdg_memset(uint32_t dst, int value, uint32_t size)
+extern "C" XD_GUEST_ABI uint32_t xdg_memset(uint32_t dst, int value, uint32_t size)
 {
     std::memset(xd_guest_host(dst), value, size);
     return dst;
 }
 
-extern "C" uint32_t xdg_memcpy(uint32_t dst, uint32_t src, uint32_t size)
+extern "C" XD_GUEST_ABI uint32_t xdg_memcpy(uint32_t dst, uint32_t src, uint32_t size)
 {
     std::memmove(xd_guest_host(dst), xd_guest_host(src), size);
     return dst;
 }
 
-extern "C" int xdg_strcmp(uint32_t a, uint32_t b)
+extern "C" XD_GUEST_ABI int xdg_strcmp(uint32_t a, uint32_t b)
 {
     const unsigned char* l = xd_guest_host(a);
     const unsigned char* r = xd_guest_host(b);

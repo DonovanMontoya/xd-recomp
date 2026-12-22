@@ -13,14 +13,16 @@ The result is native host code; no PowerPC instructions are emulated.
   probe   run the decomp's HSD archive parser, lowered, over every archive
           on the verified disc
 
-Needs Clang with the PowerPC target and LLVM development files. Set --clang
-and --llvm (or XD_CLANG / XD_LLVM) when they are not on PATH.
+Needs Clang 18 with the PowerPC target and LLVM development files, found by
+port_toolchain.py; set --clang and --llvm (or XD_CLANG / XD_LLVM) to choose others.
+On Windows it also needs Visual C++ and the Windows SDK, found the same way.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -34,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import port_link  # noqa: E402
 import port_census  # noqa: E402
+import port_toolchain  # noqa: E402
 
 GUEST_TARGET = "powerpc-unknown-eabi"
 PRELUDE = ROOT / "port/include/port/mwcc_compat.h"
@@ -102,6 +105,11 @@ class HookRule:
                 names["orig"] = f"xdg_xd_orig${self.alias}"
             return names
         return {"hook": f"xdg_{self.symbol}", "orig": f"xdg_{self.symbol}$xd_orig"}
+
+
+def write_lf(path: Path, text: str) -> None:
+    """Writes UTF-8 text with LF line endings on every platform: xdlower and Clang read these files."""
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def parse_hooks(path: Path) -> list[HookRule]:
@@ -198,17 +206,45 @@ def parse_definitions(text: str):
             yield fields[0], "\t".join(fields[1:3]), kind != "weak"
 
 
+# Clang 18 with a newer MSVC STL: the STL's compiler version check is advisory, and its
+# failed-precondition handler otherwise uses a builtin that Clang 18 does not have.
+MSVC_STL_FLAGS = ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-D_MSVC_STL_USE_ABORT_AS_DOOM_FUNCTION",
+                  "-D_CRT_SECURE_NO_WARNINGS",
+                  # C++20 layout traits need compiler builtins newer than Clang 18; nothing here uses them.
+                  "-D__is_layout_compatible(...)=false", "-D__is_pointer_interconvertible_base_of(...)=false"]
+
+
 def build_xdlower(llvm: Path, cxx: str, out: Path) -> Path:
-    exe = out / "xdlower"
-    if exe.exists() and exe.stat().st_mtime >= XDLOWER_SOURCE.stat().st_mtime:
+    exe = out / ("xdlower" + port_toolchain.EXE)
+    # It links LLVM's libraries, so another LLVM needs another build.
+    stamp = exe.with_name("xdlower.llvm")
+    built_with = f"{llvm} {(llvm / 'include/llvm/Config/llvm-config.h').stat().st_mtime_ns}"
+    if (exe.exists() and exe.stat().st_mtime >= XDLOWER_SOURCE.stat().st_mtime
+            and stamp.exists() and stamp.read_text(encoding="utf-8") == built_with):
         return exe
     out.mkdir(parents=True, exist_ok=True)
-    libs = sorted((llvm / "lib").glob("libLLVM-*.so")) + sorted((llvm / "lib").glob("libLLVM.dylib"))
-    link = [f"-L{llvm / 'lib'}", "-lLLVM" if not libs else f"-l{libs[0].name[3:].split('.so')[0].split('.dylib')[0]}",
-            f"-Wl,-rpath,{llvm / 'lib'}"]
-    subprocess.run([cxx, "-std=c++17", "-O1", "-fno-rtti", f"-I{llvm / 'include'}",
-                    "-D__STDC_CONSTANT_MACROS", "-D__STDC_LIMIT_MACROS", str(XDLOWER_SOURCE), *link,
-                    "-o", str(exe)], check=True)
+    shared = sorted((llvm / "lib").glob("libLLVM-*.so")) + sorted((llvm / "lib").glob("libLLVM.dylib"))
+    static = not shared and ((llvm / "lib/libLLVMCore.a").exists() or (llvm / "lib/LLVMCore.lib").exists())
+    command = [cxx, "-std=c++17", "-O1", "-fno-rtti", f"-I{llvm / 'include'}",
+               "-D__STDC_CONSTANT_MACROS", "-D__STDC_LIMIT_MACROS"]
+    if sys.platform == "win32":
+        # The release libraries use the DLL C runtime. Clang finds Visual C++ itself.
+        command[0] = str(llvm / "bin/clang++")
+        command += ["-w", "-fms-runtime-lib=dll", *MSVC_STL_FLAGS]
+    if static:
+        # LLVM's release packages: one archive per component, dependents listed first.
+        libs = subprocess.run([str(llvm / "bin/llvm-config"), "--link-static", "--libnames", "irreader", "bitwriter",
+                               "passes", "transformutils"], check=True, capture_output=True, text=True).stdout
+        link = [str(llvm / "lib" / name) for name in libs.split()]
+        # clang++ would add the static C runtime to the link by itself (-nostdlib).
+        link += {"win32": ["-nostdlib", "-lmsvcrt", "-lmsvcprt", "-lvcruntime", "-lucrt", "-lkernel32", "-lntdll",
+                           "-lpsapi", "-lshell32", "-lole32", "-luuid", "-ladvapi32", "-lws2_32"],
+                 "darwin": ["-lz", "-lcurses"]}.get(sys.platform, ["-lpthread", "-ldl", "-lm"])
+    else:
+        name = shared[0].name[3:].split(".so")[0].split(".dylib")[0] if shared else "LLVM"
+        link = [f"-L{llvm / 'lib'}", f"-l{name}", f"-Wl,-rpath,{llvm / 'lib'}"]
+    subprocess.run([*command, str(XDLOWER_SOURCE), *link, "-o", str(exe)], check=True)
+    stamp.write_text(built_with, encoding="utf-8")
     return exe
 
 
@@ -219,7 +255,7 @@ def triple_is_coff(triple: str) -> bool:
 def host_target(clang: str, scratch: Path, target_flags: list[str] | None = None) -> tuple[str, str]:
     scratch.mkdir(parents=True, exist_ok=True)
     empty = scratch / "empty.c"
-    empty.write_text("")
+    write_lf(empty, "")
     ir = subprocess.run([clang, *(target_flags or []), "-S", "-emit-llvm", "-o", "-", str(empty)], check=True,
                         capture_output=True, text=True).stdout
     triple = re.search(r'^target triple = "([^"]+)"', ir, re.M).group(1)
@@ -307,7 +343,7 @@ class GuestBuilder:
         header = self.hooks_include / "xd_hooks.h"
         text = hooks_header(self.hook_rules, self.hooks, self.hooks_digest)
         if not header.exists() or header.read_text() != text:
-            header.write_text(text)
+            write_lf(header, text)
 
     def hook_reports(self, units) -> dict[str, str]:
         reports = {}
@@ -342,8 +378,11 @@ class GuestBuilder:
         # Front end only: xdlower -prepare marks hardware register accesses
         # volatile before the -O2 pipeline (opt) can merge or drop them.
         step = subprocess.run([clangxx, *lang, *GUEST_FLAGS, char, "-include", str(PRELUDE), *defines, *includes,
-                               f"-I{ROOT / 'port/include'}", "-Xclang", "-disable-llvm-passes", "-c", "-emit-llvm",
-                               str(source), "-o", str(pre)],
+                               # __FILE__ strings land in guest memory: keep them, and so its layout,
+                               # the same in every checkout and on every system.
+                               f"-I{ROOT / 'port/include'}", f"-fmacro-prefix-map={ROOT.as_posix()}=xd-recomp",
+                               "-Xclang", "-disable-llvm-passes", "-c", "-emit-llvm",
+                               source.as_posix(), "-o", str(pre)],
                               capture_output=True, text=True, errors="replace")
         if step.returncode:
             return "guest-compile", step.stderr
@@ -402,7 +441,19 @@ class GuestBuilder:
         Pass 1 compiles each unit for the guest and lists its external definitions;
         pass 2 lowers each unit with the merged map. Returns unit -> (stage, obj, message).
         """
+        # --progress numbers finished work as Ninja does; setup.py reads it.
+        done = itertools.count(1)
+
+        def tick(unit):
+            if getattr(self.args, "progress", False):
+                print(f"[{next(done)}/{2 * len(units)}] {unit}", flush=True)
+
         def first(unit):
+            result = guest_pass(unit)
+            tick(unit)
+            return result
+
+        def guest_pass(unit):
             includes, defines, is_cxx, char = self.flags_for(unit)
             stage, message = self.compile_guest(unit, self.units[unit][1], includes, defines, is_cxx, char)
             if stage != "ok":
@@ -412,7 +463,7 @@ class GuestBuilder:
         self.hooks_stamp().unlink(missing_ok=True)
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             listed = dict(zip(units, pool.map(first, units)))
-        self.hooks_stamp().write_text(self.hooks_digest + "\n")
+        write_lf(self.hooks_stamp(), self.hooks_digest + "\n")
         merged: dict[str, str] = {}
         strong: set[str] = set()
         self.definition_conflicts = defaultdict(set)
@@ -435,13 +486,15 @@ class GuestBuilder:
             strong.add(name)
         strong |= self.host_data
         self.signatures = self.out / "signatures.tsv"
-        self.signatures.write_text("".join(f"{n}\t{sg}\n" for n, sg in sorted(merged.items())))
+        write_lf(self.signatures, "".join(f"{n}\t{sg}\n" for n, sg in sorted(merged.items())))
         self.strong = self.out / "strong.txt"
-        self.strong.write_text("".join(f"{n}\n" for n in sorted(strong)))
+        write_lf(self.strong, "".join(f"{n}\n" for n in sorted(strong)))
 
         def second(unit):
             stage, message = listed[unit]
-            return (stage, None, message) if stage != "ok" else self.lower(unit)
+            result = (stage, None, message) if stage != "ok" else self.lower(unit)
+            tick(unit)
+            return result
 
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             return dict(zip(units, pool.map(second, units)))
@@ -465,7 +518,7 @@ def census(builder: GuestBuilder, args) -> int:
     def run(unit):
         stage, _, message = built[unit]
         if stage != "ok":
-            (logs / (unit.replace("/", "__") + ".txt")).write_text(f"{stage}\n\n{message}")
+            write_lf(logs / (unit.replace("/", "__") + ".txt"), f"{stage}\n\n{message}")
         first = next((l for l in message.splitlines() if "error" in l), message.strip().splitlines()[0] if message.strip() else "")
         return {"lib": builder.units[unit][0], "unit": unit, "stage": stage,
                 "reason": classify_lower(message) if stage == "lower" else None, "first_error": first[:300]}
@@ -489,7 +542,7 @@ def census(builder: GuestBuilder, args) -> int:
         "by_lib": {k: {"ok": v[0], "total": v[1]} for k, v in sorted(by_lib.items())},
         "results": results,
     }
-    (builder.out / "report.json").write_text(json.dumps(report, indent=2))
+    write_lf(builder.out / "report.json", json.dumps(report, indent=2))
     lines = [
         "# Guest-model build census", "",
         f"Decomp `{report['decomp_commit'][:8]}`, {report['clang']}, guest {GUEST_TARGET} lowered to {builder.triple}.",
@@ -502,7 +555,7 @@ def census(builder: GuestBuilder, args) -> int:
         "| Library | OK | Total |", "|---|---:|---:|",
         *[f"| {k} | {v[0]} | {v[1]} |" for k, v in sorted(by_lib.items())], "",
     ]
-    (builder.out / "report.md").write_text("\n".join(lines))
+    write_lf(builder.out / "report.md", "\n".join(lines))
     print("\n".join(lines))
     print(f"Full report: {builder.out / 'report.json'}; failing unit logs: {logs}")
     return 0
@@ -513,7 +566,7 @@ def game_units(builder: GuestBuilder) -> list[str]:
 
 
 def llvm_tool(args, name: str) -> str:
-    return str(args.llvm / "bin" / name)
+    return str(args.llvm / "bin" / (name + port_toolchain.EXE))
 
 
 LINKAGE_WORDS = {"weak_odr", "linkonce_odr", "weak", "linkonce", "internal", "private", "external", "dso_local",
@@ -664,9 +717,9 @@ def link_check(builder: GuestBuilder, args) -> int:
     bridge_imps = {n: s for n, s in guest_imps.items() if "$xd_" not in n}
     ir, bridged, aliases, problems = port_link.bridge(bridge_imps, bridge_defs, llvm_tool(args, "llvm-cxxfilt"))
     bridged_signatures = {n: guest_imps[n] for n in bridged}
-    (out / "bridge.ll").write_text(guest_cc_ir(ir, args))
-    (out / "definitions.json").write_text(json.dumps(guest_defs, indent=0, sort_keys=True))
-    (out / "aliases.txt").write_text("".join(f"{a}={d}\n" for a, d in sorted(aliases.items())))
+    write_lf(out / "bridge.ll", guest_cc_ir(ir, args))
+    write_lf(out / "definitions.json", json.dumps(guest_defs, indent=0, sort_keys=True))
+    write_lf(out / "aliases.txt", "".join(f"{a}={d}\n" for a, d in sorted(aliases.items())))
     for n in list(bridged) + list(aliases):
         imports.pop(n)
     guest = sorted(n for n in imports if n.startswith("xdg_"))
@@ -678,7 +731,7 @@ def link_check(builder: GuestBuilder, args) -> int:
               "bridge_problems": problems, "signature_conflicts": conflicts,
               "hooks": {"manifest": str(builder.hooks), "sha256": builder.hooks_digest,
                         "rules": len(builder.hook_rules), "host_definitions": hooks}}
-    (out / "imports.json").write_text(json.dumps(report, indent=2))
+    write_lf(out / "imports.json", json.dumps(report, indent=2))
     lines = [f"{len(units)} guest units, {len(guest)} guest imports, {len(other)} runtime imports, "
              f"{len(duplicates)} duplicate guest definitions, {len(bridged)} bridged, {len(aliases)} data aliases, "
              f"{len(problems)} bridge problems, {len(conflicts)} signature conflicts, "
@@ -689,7 +742,7 @@ def link_check(builder: GuestBuilder, args) -> int:
     for n, c in sorted(conflicts.items()):
         lines.append(f"{n[4:]}\t{c['definition']}")
         lines += [f"\t{u}\t{sg}" for u, sg in sorted(c["declarations"].items())]
-    (out / "imports.txt").write_text("\n".join(lines) + "\n")
+    write_lf(out / "imports.txt", "\n".join(lines) + "\n")
     print(lines[0])
     for n, why in sorted(problems.items()):
         print(f"bridge: {n[4:]}: {why}", file=sys.stderr)
@@ -762,7 +815,7 @@ def retail_symbol_table(builder: GuestBuilder, args, out: Path, host_funcs: dict
     rows = ", ".join(f'%xd.retail {{ i32 {a}, i32 {s}, i32 {int(f)}, ptr @"{t}" }}' for a, s, f, t in entries)
     ir.append(f"@xd_retail_symbols = constant [{len(entries)} x %xd.retail] [{rows}]")
     ir.append(f"@xd_retail_symbol_count = constant i32 {len(entries)}")
-    (out / "retail_symbols.ll").write_text("\n".join(ir) + "\n")
+    write_lf(out / "retail_symbols.ll", "\n".join(ir) + "\n")
     return len(entries)
 
 
@@ -810,9 +863,7 @@ def host_target_flags(args) -> list[str]:
     flags = [f"--target={args.host_triple}"]
     if args.host_triple.endswith("-windows-msvc"):
         includes, _ = windows_kits(args)
-        # Clang 18 with a newer MSVC STL: the STL's compiler version check is advisory.
-        flags += ["-fms-compatibility", "-fms-extensions", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
-                  "-D_CRT_SECURE_NO_WARNINGS", "-DNOMINMAX", *(f"-isystem{i}" for i in includes)]
+        flags += ["-fms-compatibility", "-fms-extensions", *MSVC_STL_FLAGS, "-DNOMINMAX", *(f"-isystem{i}" for i in includes)]
     return flags
 
 
@@ -930,7 +981,7 @@ def link(builder: GuestBuilder, args) -> int:
         if name in imports:
             fixups.append(f"uint32_t {name};")
             body.append(f"    {name} = {base} + 0x{off:x}u;")
-    (out / "fixups.c").write_text("\n".join(fixups + [""] + body + ["}", ""]))
+    write_lf(out / "fixups.c", "\n".join(fixups + [""] + body + ["}", ""]))
 
     # Host-to-guest declarations: every xdg_ function the host declares by hand must
     # match its definition exactly (guest, bridge thunk or another host file), and
@@ -978,7 +1029,8 @@ def link(builder: GuestBuilder, args) -> int:
                 same = not host_ext and plain(sig) == plain(want)
             if not same:
                 declared_problems.append(f"{src.name}: declares {name} as {sig}; it is defined as {want}")
-    (out / "host_declarations.txt").write_text(
+    write_lf(
+        out / "host_declarations.txt",
         f"{checked} host declarations of guest symbols checked, {len(declared_problems)} problems\n" +
         "".join(f"{p}\n" for p in declared_problems))
     print(f"host declarations of guest symbols: {checked} checked, {len(declared_problems)} problems")
@@ -1002,7 +1054,7 @@ def link(builder: GuestBuilder, args) -> int:
         stubs.append(f"define {ret} @\"{name}\"({params}) {{\n  call void @xd_host_stub(ptr @.name.{len(stubbed)})\n"
                      f"  {zero_return(ret)}\n}}")
         stubbed.append(label)
-    (out / "stubs.ll").write_text(guest_cc_ir("\n".join(stubs) + "\n", args))
+    write_lf(out / "stubs.ll", guest_cc_ir("\n".join(stubs) + "\n", args))
     problems += [f"{n}: guest data with no host definition" for n in missing_data]
     if problems:
         for p in problems:
@@ -1030,12 +1082,13 @@ def link(builder: GuestBuilder, args) -> int:
                  *(f"/ALTERNATENAME:{a}" for a in aliases),
                  "msvcrt.lib", "vcruntime.lib", "ucrt.lib", "kernel32.lib", "user32.lib", "onecore.lib",
                  *(f'"{win(o)}"' for o in objs)]
-        rsp.write_text("\n".join(lines) + "\n")
+        # link.exe reads UTF-8 only after a byte order mark.
+        write_lf(rsp, "\ufeff" + "\n".join(lines) + "\n")
         cmd = [str(args.msvc / "bin/Hostx64/x64/link.exe"), f"@{win(rsp)}"]
     elif sys.platform == "darwin":
         # Native macOS build with the system linker (ld64): aliases are -alias pairs
         # of Mach-O names, which carry a leading underscore.
-        rsp.write_text("\n".join(str(o) for o in objs) + "\n")
+        write_lf(rsp, "\n".join(f'"{o}"' for o in objs) + "\n")
         exe = builder.out / "xd-native"
         alias_flags = []
         for line in aliases:
@@ -1043,7 +1096,7 @@ def link(builder: GuestBuilder, args) -> int:
             alias_flags += ["-Wl,-alias", f"-Wl,_{target_name}", f"-Wl,_{alias}"]
         cmd = [clangxx, "-g", f"@{rsp}", *alias_flags, "-o", str(exe)]
     else:
-        rsp.write_text("\n".join(str(o) for o in objs) + "\n")
+        write_lf(rsp, "\n".join(f'"{o}"' for o in objs) + "\n")
         exe = builder.out / "xd-native"
         lld = args.llvm / "bin" / "ld.lld"
         cmd = [clangxx, *([f"-fuse-ld={lld}"] if lld.exists() else []), "-g", f"@{rsp}",
@@ -1054,8 +1107,13 @@ def link(builder: GuestBuilder, args) -> int:
         return 1
     print(f"linked {exe}: {len(guest_objs)} guest units, {len(host_funcs)} host functions, "
           f"{len(lcf_symbols)} linker-script symbols, {retail_count} retail symbols, {len(stubbed)} stubbed imports")
-    (out / "stubbed.txt").write_text("\n".join(stubbed) + "\n")
+    write_lf(out / "stubbed.txt", "\n".join(stubbed) + "\n")
     return 0
+
+
+def host_cxx(args) -> list[str]:
+    """Compiler for the check programs: --cxx, or on Windows the LLVM Clang with Visual C++."""
+    return [args.clang + "++", *MSVC_STL_FLAGS] if sys.platform == "win32" else [args.cxx]
 
 
 def probe(builder: GuestBuilder, args) -> int:
@@ -1074,8 +1132,8 @@ def probe(builder: GuestBuilder, args) -> int:
         print(f"archive_probe_guest.cpp: {stage} failed\n{message}", file=sys.stderr)
         return 1
     objects.append(str(obj))
-    exe = builder.out / "archive_probe_guest"
-    subprocess.run([args.cxx, "-std=c++20", "-O2", "-Wall", "-Wextra",
+    exe = builder.out / ("archive_probe_guest" + port_toolchain.EXE)
+    subprocess.run([*host_cxx(args), "-std=c++20", "-O2", "-Wall", "-Wextra",
                     f"-I{ROOT / 'port/include'}", f"-I{ROOT / 'port/tools'}",
                     str(ROOT / "port/tools/archive_probe.cpp"), str(ROOT / "port/tools/archive_probe_guest_host.cpp"),
                     str(ROOT / "port/src/guest_runtime.cpp"), *objects, "-o", str(exe)], check=True)
@@ -1120,7 +1178,7 @@ def selftest(builder: GuestBuilder, args) -> int:
                       file=sys.stderr)
                 return 1
     builder.signatures = builder.out / "signatures.tsv"
-    builder.signatures.write_text("".join(f"{n}\t{sg}\n" for n, sg in sorted(merged.items())))
+    write_lf(builder.signatures, "".join(f"{n}\t{sg}\n" for n, sg in sorted(merged.items())))
     objects = []
     for name, source, _ in SELFTEST_UNITS:
         stage, obj, message = builder.lower(name)
@@ -1197,7 +1255,7 @@ def selftest(builder: GuestBuilder, args) -> int:
         return 1
     # A copy whose name has a strong definition elsewhere (-strong) is not emitted.
     strong = builder.out / "strong-test.txt"
-    strong.write_text("twice_hint\n")
+    write_lf(strong, "twice_hint\n")
     stem = builder.stem("lower_cases")
     bc, ll = stem.with_suffix(".strong.bc"), stem.with_suffix(".strong.ll")
     subprocess.run([str(builder.xdlower), str(stem.with_suffix(".ppc.bc")), "-o", str(bc), "-triple", triple,
@@ -1212,7 +1270,7 @@ def selftest(builder: GuestBuilder, args) -> int:
     # Hook names on COFF: originals and exported statics are strong external symbols
     # (no comdat), wrappers are undefined imports, with -strong as in a Windows build.
     stem = builder.stem("lower_cases3")
-    strong.write_text("".join(f"{n}\n" for n, _, _ in parse_definitions(stem.with_suffix(".defs.txt").read_text())))
+    write_lf(strong, "".join(f"{n}\n" for n, _, _ in parse_definitions(stem.with_suffix(".defs.txt").read_text())))
     bc, obj = stem.with_suffix(".coff-hooks.bc"), stem.with_suffix(".coff-hooks.obj")
     subprocess.run([str(builder.xdlower), str(stem.with_suffix(".ppc.bc")), "-o", str(bc), "-triple", triple,
                     "-datalayout", layout, "-module-id", "lower_cases3", "-signatures", str(builder.signatures),
@@ -1227,8 +1285,8 @@ def selftest(builder: GuestBuilder, args) -> int:
     if wrong:
         print(f"COFF lowering: hook symbols {wrong}, expected {want}", file=sys.stderr)
         return 1
-    exe = builder.out / "lower_test"
-    subprocess.run([args.cxx, "-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{ROOT / 'port/include'}",
+    exe = builder.out / ("lower_test" + port_toolchain.EXE)
+    subprocess.run([*host_cxx(args), "-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{ROOT / 'port/include'}",
                     f"-I{builder.hooks_include}",
                     str(ROOT / "tests/guest/lower_test.cpp"), str(ROOT / "port/src/guest_runtime.cpp"), *objects,
                     "-o", str(exe)], check=True)
@@ -1242,14 +1300,16 @@ def main() -> int:
                         help="decomp tree (default: the pinned submodule with the guest patch series, "
                              "materialized by port_tree.py)")
     parser.add_argument("--extracted", type=Path, default=ROOT / "extracted/GXXE01")
-    parser.add_argument("--out", type=Path, default=ROOT / "build/port/guest")
-    parser.add_argument("--clang", default=os.environ.get("XD_CLANG", "clang"))
-    parser.add_argument("--llvm", type=Path, default=Path(os.environ["XD_LLVM"]) if "XD_LLVM" in os.environ else None,
-                        help="LLVM prefix with include/llvm and lib/libLLVM (default: llvm-config --prefix)")
+    parser.add_argument("--out", type=Path, default=ROOT / ("build/port/guest-win" if sys.platform == "win32" else "build/port/guest"))
+    parser.add_argument("--clang", default=os.environ.get("XD_CLANG"),
+                        help="default: the Clang of --llvm, else clang on PATH")
+    parser.add_argument("--llvm", type=Path, help="LLVM prefix with include/llvm and the LLVM libraries "
+                                                   "(default: port_toolchain.py)")
     parser.add_argument("--cxx", default=os.environ.get("CXX", "g++"))
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--only", help="regex selecting unit names (census)")
     parser.add_argument("--reuse", action="store_true", help="link-check/link: use existing guest objects without rebuilding")
+    parser.add_argument("--progress", action="store_true", help="print a numbered line for each finished unit")
     parser.add_argument("--host-triple", help="cross-build host code for this target (e.g. x86_64-pc-windows-msvc); "
                                               "use a separate --out")
     parser.add_argument("--hooks", type=Path, default=HOOKS_MANIFEST,
@@ -1264,11 +1324,23 @@ def main() -> int:
         print(f"{args.dol} is missing or is not retail GXXE01", file=sys.stderr)
         return 2
     if args.llvm is None:
-        config = shutil.which("llvm-config")
-        if not config:
-            print("LLVM development files not found; set --llvm or XD_LLVM", file=sys.stderr)
+        args.llvm = port_toolchain.llvm()
+        if args.llvm is None:
+            print("LLVM 18 with development files not found; run setup (it downloads a copy) or set --llvm / XD_LLVM",
+                  file=sys.stderr)
             return 2
-        args.llvm = Path(subprocess.run([config, "--prefix"], capture_output=True, text=True).stdout.strip())
+    if args.clang is None:
+        clang = args.llvm / "bin" / ("clang" + port_toolchain.EXE)
+        args.clang = str(args.llvm / "bin/clang") if clang.exists() else "clang"
+    if sys.platform == "win32" and args.command != "selftest":
+        args.host_triple = args.host_triple or "x86_64-pc-windows-msvc"
+        if not (args.msvc and args.winsdk):
+            kits = port_toolchain.windows()
+            if not kits:
+                print("Visual C++ and the Windows SDK were not found: install the Visual Studio Build Tools with "
+                      "'Desktop development with C++'", file=sys.stderr)
+                return 2
+            args.msvc, args.winsdk = args.msvc or kits[0], args.winsdk or kits[1]
     if args.command == "selftest":
         return selftest(GuestBuilder(args, args.out.resolve() / "selftest"), args)
     if args.decomp is None:

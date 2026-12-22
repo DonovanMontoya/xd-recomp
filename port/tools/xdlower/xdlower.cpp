@@ -33,6 +33,7 @@
 // Unsupported constructs (inline asm, exceptions, atomics)
 // are reported and fail the lowering instead of producing wrong code.
 
+#include <llvm/Support/InitLLVM.h>
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/CFG.h>
@@ -1954,6 +1955,7 @@ void applyHooks(Module& M, const std::vector<HookRule>& rules, const std::string
 
 int main(int argc, char** argv)
 {
+    InitLLVM init(argc, argv);  // UTF-8 arguments on Windows, so any folder name works
     cl::ParseCommandLineOptions(argc, argv, "xdlower: PowerPC guest IR to host IR\n");
     LLVMContext context;
     SMDiagnostic error;

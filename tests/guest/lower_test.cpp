@@ -10,64 +10,64 @@
 extern "C" {
 extern uint32_t xdg_g_record;
 extern uint32_t xdg_g_table;
-uint32_t xdg_guest_record_size(void);
-int xdg_guest_call_op(int, int, int);
-int xdg_guest_sum_pointers(void);
-int xdg_guest_text_length(void);
-int xdg_guest_varargs(void);
-int xdg_guest_byval(void);
-int xdg_guest_stack(void);
-uint32_t xdg_guest_pointer_roundtrip(void);
-void xdg_guest_set_bits(uint32_t, uint32_t);
+uint32_t XD_GUEST_ABI xdg_guest_record_size(void);
+int XD_GUEST_ABI xdg_guest_call_op(int, int, int);
+int XD_GUEST_ABI xdg_guest_sum_pointers(void);
+int XD_GUEST_ABI xdg_guest_text_length(void);
+int XD_GUEST_ABI xdg_guest_varargs(void);
+int XD_GUEST_ABI xdg_guest_byval(void);
+int XD_GUEST_ABI xdg_guest_stack(void);
+uint32_t XD_GUEST_ABI xdg_guest_pointer_roundtrip(void);
+void XD_GUEST_ABI xdg_guest_set_bits(uint32_t, uint32_t);
 extern uint32_t xdg_g_volatile;
-uint32_t xdg_guest_hardware(void);
-void xdg_guest_set_fixed(uint32_t);
-int xdg_guest_alloca(int);
-int xdg_guest_kr(void);
-int xdg_guest_inline(void);
-int xdg_guest_ctor_order(void);
-void xdg_guest_fifo_plain(void);
-uint32_t xdg_guest_dma_alignment(void);
-int xdg_guest_use_inlines(int);
-uint32_t xdg_guest_f2u8(float);
-uint32_t xdg_guest_f2u16(float);
-int xdg_guest_f2s16(float);
-int xdg_guest_f2s32(float);
-uint32_t xdg_guest_f2u32(float);
-float xdg_guest_muladd(float, float, float);
-int xdg_guest_sdiv(int, int);
-int xdg_guest_srem(int, int);
-uint32_t xdg_guest_udiv(uint32_t, uint32_t);
-uint32_t xdg_guest_urem(uint32_t, uint32_t);
-long long xdg_guest_sdiv64(long long, long long);
+uint32_t XD_GUEST_ABI xdg_guest_hardware(void);
+void XD_GUEST_ABI xdg_guest_set_fixed(uint32_t);
+int XD_GUEST_ABI xdg_guest_alloca(int);
+int XD_GUEST_ABI xdg_guest_kr(void);
+int XD_GUEST_ABI xdg_guest_inline(void);
+int XD_GUEST_ABI xdg_guest_ctor_order(void);
+void XD_GUEST_ABI xdg_guest_fifo_plain(void);
+uint32_t XD_GUEST_ABI xdg_guest_dma_alignment(void);
+int XD_GUEST_ABI xdg_guest_use_inlines(int);
+uint32_t XD_GUEST_ABI xdg_guest_f2u8(float);
+uint32_t XD_GUEST_ABI xdg_guest_f2u16(float);
+int XD_GUEST_ABI xdg_guest_f2s16(float);
+int XD_GUEST_ABI xdg_guest_f2s32(float);
+uint32_t XD_GUEST_ABI xdg_guest_f2u32(float);
+float XD_GUEST_ABI xdg_guest_muladd(float, float, float);
+int XD_GUEST_ABI xdg_guest_sdiv(int, int);
+int XD_GUEST_ABI xdg_guest_srem(int, int);
+uint32_t XD_GUEST_ABI xdg_guest_udiv(uint32_t, uint32_t);
+uint32_t XD_GUEST_ABI xdg_guest_urem(uint32_t, uint32_t);
+long long XD_GUEST_ABI xdg_guest_sdiv64(long long, long long);
 
 // Hook manifest (lower_cases3.c).
 extern uint32_t xdg_hook_counter;
-int XDH_sel_wrap_ORIG(int);
-int XDH_sel_static_ORIG(int);
+int XD_GUEST_ABI XDH_sel_wrap_ORIG(int);
+int XD_GUEST_ABI XDH_sel_static_ORIG(int);
 extern uint32_t XDH_sel_export;
-int xdg_hook_intra(int);
-int xdg_hook_via_pointer(int);
-uint32_t xdg_hook_address(void);
-int xdg_hook_cross(int);
-int xdg_hook_static_caller(int);
-int xdg_hook_redirect_outer(int);
-int xdg_hook_source_direct(void);
-int xdg_hook_read_hidden(void);
+int XD_GUEST_ABI xdg_hook_intra(int);
+int XD_GUEST_ABI xdg_hook_via_pointer(int);
+uint32_t XD_GUEST_ABI xdg_hook_address(void);
+int XD_GUEST_ABI xdg_hook_cross(int);
+int XD_GUEST_ABI xdg_hook_static_caller(int);
+int XD_GUEST_ABI xdg_hook_redirect_outer(int);
+int XD_GUEST_ABI xdg_hook_source_direct(void);
+int XD_GUEST_ABI xdg_hook_read_hidden(void);
 }
 
 static int wrap_hits, static_hits, redirect_hits;
-extern "C" int XDH_sel_wrap(int x)
+extern "C" int XD_GUEST_ABI XDH_sel_wrap(int x)
 {
     wrap_hits++;
     return XDH_sel_wrap_ORIG(x) + 1;
 }
-extern "C" int XDH_sel_static(int x)
+extern "C" int XD_GUEST_ABI XDH_sel_static(int x)
 {
     static_hits++;
     return XDH_sel_static_ORIG(x) * 10;
 }
-extern "C" int XDH_sel_redirect(void)
+extern "C" int XD_GUEST_ABI XDH_sel_redirect(void)
 {
     redirect_hits++;
     return 1000;
