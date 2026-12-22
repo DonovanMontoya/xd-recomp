@@ -181,6 +181,7 @@ void render_pad(XdrPad out[4]);
 s32 render_thp_decode(u32 frame, u32 y, u32 u, u32 v);
 void render_audio(const s16* lr, u32 frames);
 void render_rumble(const u32 commands[4]);
+float render_wide_scale();  // 1 unless widescreen widens the world projection
 void render_report();
 
 // XD_PROFILE=1: host time per subsystem, reported and reset every report window.

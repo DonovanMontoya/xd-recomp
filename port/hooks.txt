@@ -18,3 +18,18 @@ wrap      fightMainWaitFrameEffect                                              
 # Text speed (TextSpeed=1 in the recomp, frontend/camera.c patched_text_time): the
 # frame count _msgMainSub (retail 0x801092B0, static in GSmsg.cpp) advances text by.
 redirect  game/pxdvs/GSAPI/GSmsg/GSmsg.cpp::_ZL11_msgMainSubP13MSG_TASK_WORKhmb -> timeGetLastFrameTime   text_frames
+
+# Widescreen: the game's 4:3 assumptions about what the camera sees. The bridge widens
+# the world projection when it draws; these give the game the same wider view.
+# View test for models, shadows and particles: box corners projected to 640x480.
+redirect  GSboundIsInViewFast -> GSgfxProjectFastList                               view_corners
+# Screen-space texture projections: distortion samples the copied frame, and
+# TEX_COORD_GRADATION maps a texture to the screen.
+redirect  modelDistortionRender__Fv -> C_MTXLightPerspective                        distortion_projection
+redirect  game/maximum/GSAPI/baselib/tobj.cpp::TObjSetupMtx -> C_MTXLightPerspective   screen_texture_projection
+
+# Battle display: the health and Poke Ball windows move out to the real screen edges.
+# The first rule knows the window being drawn; the second puts its side into the
+# projection that all of its sprites and text are drawn with.
+wrap      winSpriteDraw                                                             panel_sprite
+wrap      spriteSetEnv                                                              panel_projection

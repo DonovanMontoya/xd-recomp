@@ -70,6 +70,9 @@ typedef void (*XdrShutdownFn)(void);
 typedef void (*XdrRumbleFn)(const uint32_t commands[4]);
 /* Optional. Once per retrace after XdrPollFn: window hotkeys (Alt+Enter, F11). */
 typedef void (*XdrInputTickFn)(void);
+/* Optional. Horizontal scale the bridge applies to world projections: 4:3 over the
+   content aspect with widescreen on, 1 otherwise. Follows window resizes. */
+typedef float (*XdrWideScaleFn)(void);
 
 #ifdef __cplusplus
 }

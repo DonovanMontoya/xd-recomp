@@ -90,6 +90,8 @@ struct Wide {
     std::unordered_set<u32> copy_dests;  // EFB copy destinations (physical)
     struct Rect { float left, top, width, height; };
     std::vector<Rect> remapped;          // logical viewports remapped since the last EFB copy
+    float pixels_x = 1.0f, pixels_y = 1.0f;  // framebuffer pixels per logical unit
+    std::vector<u8> extension;               // draws that replace a panel attached to the screen edge
     float tall_extent = 0.0f;            // bottom of a viewport past the 480 lines, since the last copy
     bool logged_first = false;
     // Counters for the current report interval.
@@ -530,6 +532,7 @@ void efb_copy(u32 value)
 
 constexpr float kLogicalCentre = 320.0f;  // the port's EFB is the logical 640x480 frame
 constexpr float kOriginalAspect = 4.0f / 3.0f;
+constexpr float kEdge = 0.01f;  // rounding tolerance for viewport and copy edges
 
 float bits_f(u32 v)
 {
@@ -562,6 +565,10 @@ void wide_frame()
     Wide& w = g.wide;
     u32 width = 0, height = 0;
     AuroraGetRenderSize(&width, &height);
+    if (width && height) {
+        w.pixels_x = float(width) / 640.0f;
+        w.pixels_y = float(height) / float(kEfbLines);
+    }
     if (g.widescreen && width && height) {
         w.aspect = float(width) / float(height);
         w.scale = w.aspect > kOriginalAspect + 0.01f ? kOriginalAspect / w.aspect : 1.0f;
@@ -762,13 +769,19 @@ s32 wide_scissor_offset_x()
 // Maps a draw's scissor through the centre compression. A full-width scissor
 // becomes the original 4:3 screen, so 4:3 content the game drew past the screen
 // edge (menu bars that run off-screen) stays hidden as it was on a 4:3 display.
-bool wide_compress_scissor(u32 s[2])
+// The sides in `attached` belong to a panel that runs to the screen edge: a scissor that
+// reaches the 4:3 edge there keeps reaching the screen edge.
+// `shift` moves the result sideways, in fractions of half the screen.
+bool wide_compress_scissor(u32 s[2], int attached = 0, float shift = 0.0f)
 {
     const s32 offset = wide_scissor_offset_x();
     s32 left = s32((s[0] >> 12) & 0x7FF) + offset, right = s32((s[1] >> 12) & 0x7FF) + offset + 1;
     left = std::max(left, 0);
     right = std::min(right, 640);
-    const s32 l = s32(std::floor(compress_x(float(left)))), r = s32(std::ceil(compress_x(float(right))));
+    s32 l = s32(std::floor(compress_x(float(left)) + shift * kLogicalCentre)),
+        r = s32(std::ceil(compress_x(float(right)) + shift * kLogicalCentre));
+    if ((attached & 1) && left == 0) l = 0;
+    if ((attached & 2) && right == 640) r = 640;
     const u32 lf = u32(std::clamp(l - offset, 0, 0x7FF)), rt = u32(std::clamp(r - 1 - offset, 0, 0x7FF));
     s[0] = (s[0] & ~(0x7FFu << 12)) | (lf << 12);
     s[1] = (s[1] & ~(0x7FFu << 12)) | (rt << 12);
@@ -832,6 +845,139 @@ void wide_trace(const char* kind, u32 fmt, const u8* vertices, u32 count, u32 ve
                  int(!wide_surface_candidate()), double(lo[0]), double(hi[0]), double(lo[1]), double(hi[1]));
 }
 
+// XDR_WIDE_AUDIT=1 logs each kind of draw that was kept 4:3 although it reaches both
+// sides or both ends of the original screen: a screen effect the full-surface rule
+// missed shows as a 4:3 box.
+// Orthographic lines or one quad running from the left to the right screen edge.
+bool wide_full_width_band(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 primitive)
+{
+    if (primitive != GX_LINES && count != 4) return false;
+    std::vector<xd::wide::Point> points(count);
+    for (u32 v = 0; v < count; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 0.0001f) return false;
+        points[v] = {clip[0] / clip[2], clip[1] / clip[2]};
+    }
+    return xd::wide::full_width_band(points);
+}
+void wide_put_component(u8* p, float value, u32 type, u32 frac)
+{
+    if (type == 4) {
+        const u32 bits = f_bits(value);
+        for (int b = 0; b < 4; b++) p[b] = u8(bits >> (24 - 8 * b));
+        return;
+    }
+    static constexpr s32 kLow[4] = {0, -128, 0, -32768}, kHigh[4] = {255, 127, 65535, 32767};
+    const s32 raw = std::clamp(s32(std::lround(std::ldexp(value, int(frac)))), kLow[type], kHigh[type]);
+    if (type >= 2) *p++ = u8(raw >> 8);
+    *p = u8(raw);
+}
+
+// 2D that XD attaches to the 4:3 screen edge (the save screen's name and time panels, the
+// main menu's button bar) would end in mid-air on a wide screen. Such a quad is redrawn as
+// two: the panel up to a few pixels short of its edge, and a strip that repeats the column
+// there up to the real edge. The last pixels are left out because their texels can be the
+// panel's transparent border. Returns the attached edges (bit 0 left, bit 1 right).
+int wide_extend_panel(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 primitive)
+{
+    Wide& w = g.wide;
+    if (primitive != GX_QUADS || count != 4) return 0;
+    struct Field {
+        u32 offset, comps, type, frac;
+    };
+    const u32 a = g.vat[0][fmt];
+    Field pos{0, (a & 1) ? 3u : 2u, (a >> 1) & 7, (a >> 4) & 31}, tex{0, 0, 0, 0};
+    if (((g.vcd_lo >> 9) & 3) != 1 || (pos.type != 3 && pos.type != 4)) return 0;  // direct s16 or float
+    for (int i = 0; i < 9; i++) pos.offset += (g.vcd_lo >> i) & 1;
+    if (g.vcd_hi) {
+        if (g.vcd_hi != 1) return 0;  // one direct texture coordinate, the vertex's last field
+        tex = {0, ((a >> 21) & 1) ? 2u : 1u, (a >> 22) & 7, (a >> 25) & 31};
+        if (tex.type > 4) return 0;
+        tex.offset = vertex - tex.comps * component_size(tex.type);
+    }
+    xd::wide::Point points[4];
+    for (u32 v = 0; v < 4; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 0.0001f) return 0;
+        points[v] = {clip[0] / clip[2], clip[1] / clip[2]};
+    }
+    const int attached = xd::wide::attached_edges(points);
+    if (!attached) return 0;
+    const float middle = (std::min({points[0].x, points[1].x, points[2].x}) +
+                          std::max({points[0].x, points[1].x, points[2].x})) / 2.0f;
+    u32 across[4];  // the vertex at the same height on the panel's other side
+    for (u32 v = 0; v < 4; v++) {
+        across[v] = v;
+        for (u32 o = 0; o < 4; o++)
+            if ((points[o].x > middle) != (points[v].x > middle) && std::abs(points[o].y - points[v].y) < 0.003f)
+                across[v] = o;
+        if (across[v] == v) return 0;
+    }
+    const float width = 2.0f * std::abs(points[0].x - middle), target = 1.01f / w.scale;
+    const float inset = -std::min(3.0f / kLogicalCentre / width, 0.25f);
+    // Appends vertex `v` moved outward by the given multiples of the panel's width.
+    const auto put = [&](std::vector<u8>& out, u32 v, float by_pos, float by_tex) {
+        const u8 *from = vertices + v * vertex, *other = vertices + across[v] * vertex;
+        const size_t at = out.size();
+        out.insert(out.end(), from, from + vertex);
+        const auto move = [&](const Field& f, float by) {
+            const u32 size = f.comps ? component_size(f.type) : 0;
+            for (u32 c = 0; c < f.comps && by != 0.0f; c++) {
+                const u32 o = f.offset + c * size;
+                const float p = wide_component(from + o, f.type, f.frac), q = wide_component(other + o, f.type, f.frac);
+                if (p != q) wide_put_component(out.data() + at + o, p + (p - q) * by, f.type, f.frac);
+            }
+        };
+        move(pos, by_pos);
+        move(tex, by_tex);
+    };
+    const u8 header[3] = {u8(GX_QUADS | fmt), 0, 4};
+    const auto side_of = [&](u32 v) { return points[v].x > middle ? 1 : 0; };
+    float reach[2];  // how far each side's strip goes, in panel widths; 0 when not needed
+    for (int side = 0; side < 2; side++) {
+        const float edge = side ? middle + width / 2.0f : width / 2.0f - middle;
+        reach[side] = (attached & (1 << side)) && edge < target ? (target - edge) / width : 0.0f;
+    }
+    w.extension.assign(header, header + 3);
+    for (u32 v = 0; v < 4; v++) {
+        const float by = reach[side_of(v)] > 0.0f ? inset : 0.0f;
+        put(w.extension, v, by, by);
+    }
+    for (int side = 0; side < 2; side++) {
+        if (reach[side] <= 0.0f) continue;
+        w.extension.insert(w.extension.end(), header, header + 3);
+        for (u32 v = 0; v < 4; v++) {
+            const bool outer = side_of(v) == side;
+            put(w.extension, outer ? v : across[v], outer ? reach[side] : inset, inset);
+        }
+    }
+    return attached;
+}
+void wide_audit(const char* kind, u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primitive)
+{
+    static const bool on = std::getenv("XDR_WIDE_AUDIT") != nullptr;
+    if (!on) return;
+    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+    for (u32 v = 0; v < count; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 1e-6f) continue;
+        for (int i = 0; i < 2; i++) {
+            lo[i] = std::min(lo[i], clip[i] / clip[2]);
+            hi[i] = std::max(hi[i], clip[i] / clip[2]);
+        }
+    }
+    if (lo[0] > -0.95f && hi[0] < 0.95f) return;
+    if (hi[0] < -0.95f || lo[0] > 0.95f || hi[1] < -1.0f || lo[1] > 1.0f) return;
+    static std::unordered_map<std::string, u32> seen;
+    char key[256];
+    const u32 order = g.bp[0x28];
+    std::snprintf(key, sizeof(key), "%s prim %02x n %u surface %d tex0 %08x blend %06x x[%.1f,%.1f] y[%.1f,%.1f]", kind,
+                  primitive, count, int(wide_surface_candidate()),
+                  (order >> 6) & 1 ? (g.tex[order & 7].image3 & 0xFFFFFF) << 5 : 0u, g.bp[0x41] & 0xFFFFFFu, double(lo[0]),
+                  double(hi[0]), double(lo[1]), double(hi[1]));
+    if (seen.size() < 20000 && seen[key]++ == 0) std::fprintf(stderr, "[xd-audit] f%u %s\n", g.frame, key);
+}
+
 // Classifies one draw and makes Aurora's projection, viewport and scissor match.
 // Width in logical units that an orthographic projection maps to NDC [-1, 1].
 float raw_width_ortho(const u32 p[7])
@@ -850,9 +996,44 @@ bool wide_ortho_ui()
     return on;
 }
 
-void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads)
+// Grows a partial viewport to the framebuffer pixels that Aurora copies for it. Copy
+// rectangles are whole logical units rounded out to whole pixels; at window sizes where
+// the viewport's own edges fall between pixels, the copy would take in an undrawn edge.
+void wide_snap_viewport(float vp[6])
 {
+    const Wide& w = g.wide;
+    const float width = 2.0f * vp[0], height = -2.0f * vp[1];
+    if (!w.have_vp || width <= 0.0f || height <= 0.0f || (width >= 600.0f && height >= 440.0f)) return;
+    const auto snap = [](float lo, float hi, float pixels, float& half, float& centre) {
+        const float first = std::floor(std::floor(lo + kEdge) * pixels) / pixels;
+        const float last = std::ceil(std::ceil(hi - kEdge) * pixels) / pixels;
+        half = (last - first) / 2.0f;
+        centre = 342.0f + (first + last) / 2.0f;
+    };
+    const float cx = vp[3] - 342.0f, cy = vp[4] - 342.0f;
+    float half_y = 0.0f;
+    snap(cx - vp[0], cx + vp[0], w.pixels_x, vp[0], vp[3]);
+    snap(cy - height / 2.0f, cy + height / 2.0f, w.pixels_y, half_y, vp[4]);
+    vp[1] = -half_y;
+}
+
+// Squeezes a partial viewport toward the centre and records it for wide_copy_source().
+void wide_compress_viewport(float (&vp)[6])
+{
+    Wide& w = g.wide;
+    const float width = 2.0f * w.vp[0], height = -2.0f * w.vp[1];
+    vp[0] *= w.scale;
+    vp[3] = 342.0f + compress_x(vp[3] - 342.0f);
+    w.vp_remaps++;
+    w.remapped.push_back({w.vp[3] - 342.0f - w.vp[0], w.vp[4] - 342.0f - height / 2.0f, width, height});
+}
+
+void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primitive)
+{
+    const bool quads = primitive == GX_QUADS;
     const char* kind = "unchanged";
+    int attached = 0;
+    g.wide.extension.clear();
     Wide& w = g.wide;
     w.draws++;
     u32 proj[7];
@@ -865,13 +1046,14 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads
             // XD's screen-space 2D (title logo, warnings, company logos, copyright) is
             // orthographic over the logical 640-wide screen in a full-width viewport.
             // It stays 4:3 in the centre like the sprite UI. Full-surface quads (fades,
-            // copy passes, backdrops) keep covering the screen, and orthographic passes
-            // in partial viewports (shadow textures) or other extents are unchanged.
+            // copy passes, backdrops) keep covering the screen, partial viewports are
+            // remapped like the perspective ones, and other extents are unchanged.
             const float width = raw_width_ortho(proj);
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             if (wide_ortho_ui() && full_width && width > 600.0f && width < 700.0f) {
-                if (wide_fullscreen_quad(vertices, count, vertex, fmt, quads)) {
+                if (wide_fullscreen_quad(vertices, count, vertex, fmt, quads) ||
+                    wide_full_width_band(vertices, count, vertex, fmt, primitive)) {
                     w.full_ortho++;
                     kind = "full-ortho";
                 } else {
@@ -879,8 +1061,16 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads
                     proj[1] = f_bits(bits_f(proj[1]) * w.scale);
                     w.ortho_ui++;
                     kind = "ortho-ui";
-                    if (wide_compress_scissor(scissor)) w.scissor_remaps++;
+                    attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+                    if (wide_compress_scissor(scissor, attached)) w.scissor_remaps++;
                 }
+            } else if (!full_width) {
+                // The backdrop of a shadow texture shares its viewport with the models, and
+                // the copy clears only what the remapped viewport covers. Left where it was,
+                // the backdrop stays in the framebuffer beside it and shows in the scene.
+                wide_compress_viewport(vp);
+                kind = "ortho-vp";
+                if (wide_compress_scissor(scissor)) w.scissor_remaps++;
             } else {
                 w.ortho++;
                 kind = "ortho";
@@ -889,7 +1079,9 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads
             float raw[6];
             for (int i = 0; i < 6; i++) raw[i] = bits_f(proj[i]);
             const int comps = (g.vat[0][fmt] & 1) ? 3 : 2;
-            const bool ui = xd::wide::perspective_ui_projection(std::span<const float, 6>(raw, 6), comps);
+            // The host's battle display hook shifts the sprite camera to move a panel outwards.
+            const float shift = xd::wide::perspective_ui_shift(std::span<const float, 6>(raw, 6), comps);
+            const bool ui = shift != 0.0f || xd::wide::perspective_ui_projection(std::span<const float, 6>(raw, 6), comps);
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             bool keep43 = false;
@@ -902,7 +1094,9 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads
                 if (ui) {
                     w.ui++;
                     keep43 = true;
-                    kind = "ui";
+                    kind = shift != 0.0f ? "ui-edge" : "ui";
+                    if (shift == 0.0f) attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+                    else attached = 3;  // a full-width scissor reaches both screen edges
                 } else {
                     w.world++;
                     kind = "world";
@@ -916,18 +1110,17 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, bool quads
                     }
                 }
             } else {
-                vp[0] *= w.scale;
-                vp[3] = 342.0f + compress_x(vp[3] - 342.0f);
-                w.vp_remaps++;
+                wide_compress_viewport(vp);
                 keep43 = true;
                 kind = ui ? "ui-vp" : "viewport";
-                const float height = -2.0f * w.vp[1];
-                w.remapped.push_back({vp_centre - w.vp[0], w.vp[4] - 342.0f - height / 2.0f, vp_width, height});
             }
-            if (keep43 && wide_compress_scissor(scissor)) w.scissor_remaps++;
+            if (keep43 && wide_compress_scissor(scissor, attached, -shift * w.scale)) w.scissor_remaps++;
         }
     }
+    if (std::strcmp(kind, "ui") == 0 || std::strcmp(kind, "ortho-ui") == 0)
+        wide_audit(kind, fmt, vertices, count, vertex, primitive);
     wide_fit_tall(vp, scissor);
+    wide_snap_viewport(vp);
     if (g.frame == wide_trace_frame()) wide_trace(kind, fmt, vertices, count, vertex);
     if (std::memcmp(proj, w.sent_proj, sizeof(proj)) != 0) wide_emit_projection(proj);
     if (w.have_vp && std::memcmp(vp, w.sent_vp, sizeof(vp)) != 0) wide_emit_viewport(vp);
@@ -941,8 +1134,8 @@ void wide_copy_source(s32& left, s32 top, s32& width, s32 height)
     for (const auto& r : w.remapped) {
         if (std::abs(r.left - float(left)) <= 2 && std::abs(r.top - float(top)) <= 2 &&
             std::abs(r.width - float(width)) <= 2 && std::abs(r.height - float(height)) <= 2) {
-            const s32 l = s32(std::floor(compress_x(float(left))));
-            const s32 r2 = s32(std::ceil(compress_x(float(left + width))));
+            const s32 l = s32(std::floor(compress_x(float(left)) + kEdge));
+            const s32 r2 = s32(std::ceil(compress_x(float(left + width)) - kEdge));
             left = l;
             width = std::max(1, r2 - l);
             w.copy_remaps++;
@@ -1076,8 +1269,9 @@ void draw(const u8* bytes, u32 size)
     }();
     if (skip_vat == fmt) return;
     emit_textures();
-    wide_prepare(fmt, bytes + 3, count, vertex, (bytes[0] & 0xF8) == GX_QUADS);
-    g.out.insert(g.out.end(), bytes, bytes + size);
+    wide_prepare(fmt, bytes + 3, count, vertex, bytes[0] & 0xF8);
+    if (g.wide.extension.empty()) g.out.insert(g.out.end(), bytes, bytes + size);
+    else g.out.insert(g.out.end(), g.wide.extension.begin(), g.wide.extension.end());
     flush();
     g.stats.draws++;
 }
@@ -1329,6 +1523,8 @@ XDR_EXPORT void xdr_capture(const char* path)
     g.capture_path = path ? path : "";
     g.capture_issued = false;
 }
+
+XDR_EXPORT float xdr_wide_scale(void) { return g.wide.scale; }
 
 XDR_EXPORT void xdr_stats(XdrStats* out)
 {

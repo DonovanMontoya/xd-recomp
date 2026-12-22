@@ -12,12 +12,17 @@
 # 2. Frame storage (lib/gfx/resources.hpp): 32 MiB instead of 8 MiB. XD's story
 #    scenes draw ~100 distinct vertex arrays (7 MB) in a frame, and Aurora aborts
 #    when a frame's storage overflows.
+# 3. EFB copies (lib/gfx/tex_copy_conv.cpp): a copy that changes size is filtered, and
+#    Aurora's edge samples reach half a texel past the copied rectangle. Widescreen
+#    copies are squeezed, so the pixels beside a shadow texture darkened its border,
+#    and that border repeats across the scene. Samples now stay inside the rectangle.
 set(xd_aurora_upstream "${XD_ROOT}/lib/aurora")
 set(xd_aurora_copy "${CMAKE_CURRENT_BINARY_DIR}/xd-generated/aurora-src")
 
 file(COPY "${xd_aurora_upstream}/" DESTINATION "${xd_aurora_copy}"
      PATTERN ".git" EXCLUDE
      REGEX "/lib/gx/command_processor\\.cpp$" EXCLUDE
+     REGEX "/lib/gfx/tex_copy_conv\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/resources\\.hpp$" EXCLUDE)
 
 function(xd_replace needle replacement)
@@ -42,6 +47,13 @@ endmacro()
 xd_begin(lib/gfx/resources.hpp)
 xd_replace("inline constexpr uint64_t StorageBufferSize = 8388608;  // 8 MiB"
            "inline constexpr uint64_t StorageBufferSize = 33554432; // 32 MiB (port/render/aurora.cmake)")
+xd_end()
+
+xd_begin(lib/gfx/tex_copy_conv.cpp)
+xd_replace("    let c = textureSample(src, src_samp, uv);\n" [=[
+    let half = 0.5 / vec2f(textureDimensions(src));
+    let c = textureSample(src, src_samp, clamp(uv, ubuf.offset + half, ubuf.offset + ubuf.scale - half));
+]=])
 xd_end()
 
 xd_begin(lib/gx/command_processor.cpp)

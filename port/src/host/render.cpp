@@ -46,6 +46,7 @@ struct Renderer {
     XdrAudioFn audio = nullptr;
     XdrRumbleFn rumble = nullptr;
     XdrInputTickFn input_tick = nullptr;
+    XdrWideScaleFn wide_scale = nullptr;
 } g_render;
 
 bool g_headless = false;
@@ -188,6 +189,7 @@ void render_init()
     g_render.audio = reinterpret_cast<XdrAudioFn>(symbol(lib, "xdr_audio"));
     g_render.rumble = reinterpret_cast<XdrRumbleFn>(symbol(lib, "xdr_rumble"));
     g_render.input_tick = reinterpret_cast<XdrInputTickFn>(symbol(lib, "xdr_input_tick"));
+    g_render.wide_scale = reinterpret_cast<XdrWideScaleFn>(symbol(lib, "xdr_wide_scale"));
     if (!init || !g_render.command || !g_render.poll) fatal("renderer: %s lacks the bridge API", path.c_str());
 
     XdrConfig config{};
@@ -302,6 +304,8 @@ void render_rumble(const u32 commands[4])
 {
     if (g_render.rumble) g_render.rumble(commands);
 }
+
+float render_wide_scale() { return g_render.wide_scale ? g_render.wide_scale() : 1.0f; }
 
 void render_report()
 {

@@ -30,6 +30,19 @@ XDG void XDH_battle_wait_effect_ORIG(u32 frames);
 #if defined(XDH_text_frames)
 XDG s32 xdg_timeGetLastFrameTime();
 #endif
+#if defined(XDH_view_corners)
+XDG s32 xdg_GSgfxProjectFastList(u32 points, u32 screen, u32 count);
+#endif
+#if defined(XDH_panel_sprite) && defined(XDH_panel_projection)
+XDG void XDH_panel_sprite_ORIG(u32 window, u32 sprite);
+XDG void XDH_panel_projection_ORIG(s32 layer);
+XDG u32 xdg_GSgfxLayerFindByID(s32 id);
+XDG s32 xdg_winSpriteGetLayerID(u32 window, u32 sprite);
+#endif
+#if defined(XDH_distortion_projection) || defined(XDH_screen_texture_projection)
+XDG void xdg_C_MTXLightPerspective(u32 m, float fov, float aspect, float scale_s, float scale_t, float trans_s,
+                                   float trans_t);
+#endif
 
 namespace {
 
@@ -40,7 +53,10 @@ struct Counts {
     u64 text_calls = 0, text_scaled = 0;
     u64 wait_calls = 0, wait_frames_in = 0, wait_frames_out = 0;
     u64 message_waits = 0, effect_waits = 0;
-    bool any() const { return text_calls || wait_calls || message_waits || effect_waits; }
+    u64 views = 0, views_widened = 0;  // widescreen view tests, and boxes only the wide view shows
+    u64 distortions = 0, screen_textures = 0;
+    u64 panels = 0;  // battle display sprites moved to the screen edge
+    bool any() const { return text_calls || wait_calls || message_waits || effect_waits || views || distortions || screen_textures || panels; }
 };
 Counts g_window, g_total;
 u32 g_window_start = 0;  // first retrace of the current 300-retrace window
@@ -48,11 +64,13 @@ u32 g_window_start = 0;  // first retrace of the current 300-retrace window
 void report(const char* what, const Counts& c, u32 from, u32 to)
 {
     log("hooks %s retraces %u-%u: text_frames %llu calls (%llu scaled x3), battle_wait %llu calls "
-        "(%llu -> %llu frames), message waits %llu, effect waits %llu; text speed %d, battle speed %.1f",
+        "(%llu -> %llu frames), message waits %llu, effect waits %llu, wide view tests %llu (%llu shown only in the wide view), distortions %llu, screen textures %llu, edge panels %llu; text speed %d, battle speed %.1f",
         what, from, to, (unsigned long long)c.text_calls, (unsigned long long)c.text_scaled,
         (unsigned long long)c.wait_calls, (unsigned long long)c.wait_frames_in,
         (unsigned long long)c.wait_frames_out, (unsigned long long)c.message_waits,
-        (unsigned long long)c.effect_waits, g_text_speed, double(g_battle_speed));
+        (unsigned long long)c.effect_waits, (unsigned long long)c.views,
+        (unsigned long long)c.views_widened, (unsigned long long)c.distortions,
+        (unsigned long long)c.screen_textures, (unsigned long long)c.panels, g_text_speed, double(g_battle_speed));
 }
 
 // Called on each hook entry: closes the window when a 300-retrace boundary passed.
@@ -149,5 +167,98 @@ XDG void XDH_battle_wait_effect(u32 frames)
 {
     add(&Counts::effect_waits);
     XDH_battle_wait_effect_ORIG(frames);
+}
+#endif
+
+#if defined(XDH_view_corners)
+// redirect GSboundIsInViewFast -> GSgfxProjectFastList: the test compares the corners
+// with the 640-wide 4:3 screen, so move them to where the widened projection draws them.
+XDG s32 XDH_view_corners(u32 points, u32 screen, u32 count)
+{
+    s32 result = xdg_GSgfxProjectFastList(points, screen, count);
+    const float scale = render_wide_scale();
+    if (result != 2 || scale >= 1.0f) return result;
+    // Outside the 4:3 screen on one side (GSbound.cpp's x test), before and after.
+    const auto outside = [&] {
+        bool left = true, right = true;
+        for (u32 i = 0; i < count; i++) {
+            const float x = rdf32(screen + i * 12);
+            left = left && x < 0.0f;
+            right = right && x > 640.0f;
+        }
+        return left || right;
+    };
+    const bool hidden = outside();
+    for (u32 i = 0; i < count; i++) {
+        const u32 corner = screen + i * 12;
+        const float x = rdf32(corner);
+        // Corners behind the camera are stored negated, with z = -1.
+        const float centre = rdf32(corner + 8) == -1.0f ? -320.0f : 320.0f;
+        wrf32(corner, centre + (x - centre) * scale);
+    }
+    add(&Counts::views);
+    if (hidden && !outside()) add(&Counts::views_widened);
+    return result;
+}
+#endif
+
+#if defined(XDH_panel_sprite) && defined(XDH_panel_projection)
+namespace {
+
+int g_panel_side = 0;  // side of the battle window being drawn: -1 left, 1 right, 0 none
+
+// Menu IDs from _menu_data. 0x69 and 0x6A are the health windows with the sides swapped.
+int panel_side(s32 menu)
+{
+    switch (menu) {
+    case 0x37: case 0x40: case 0x42: case 0x43: case 0x6A: return -1;
+    case 0x38: case 0x41: case 0x44: case 0x45: case 0x69: return 1;
+    default: return 0;
+    }
+}
+
+} // namespace
+
+// wrap winSpriteDraw: callbacks draw more sprites and text from inside the call, so the
+// side stays set until the outermost call returns.
+XDG void XDH_panel_sprite(u32 window, u32 sprite)
+{
+    const int side = g_panel_side || render_wide_scale() >= 1.0f ? 0 : panel_side(s32(rd32(window + 4)));
+    if (!side) return XDH_panel_sprite_ORIG(window, sprite);
+    add(&Counts::panels);
+    g_panel_side = side;
+    XDH_panel_sprite_ORIG(window, sprite);
+    g_panel_side = 0;
+    XDH_panel_projection_ORIG(xdg_winSpriteGetLayerID(window, sprite));  // the next window's sprites stay put
+}
+
+// wrap spriteSetEnv: the layer's projection[0][2] shifts everything drawn with it. The
+// bridge recognizes the shifted sprite projection and scales it with the rest, which
+// leaves a panel as far from the screen edge as it was from the 4:3 edge.
+XDG void XDH_panel_projection(s32 id)
+{
+    XDH_panel_projection_ORIG(id);
+    const float scale = render_wide_scale();
+    if (!g_panel_side || scale >= 1.0f) return;
+    if (const u32 layer = xdg_GSgfxLayerFindByID(id)) wrf32(layer + 0xD5C, float(-g_panel_side) * (1.0f / scale - 1.0f));
+}
+#endif
+
+#if defined(XDH_distortion_projection)
+// The copied frame spans the wide view, so eye space maps to it with the widened scale.
+XDG void XDH_distortion_projection(u32 m, float fov, float aspect, float scale_s, float scale_t, float trans_s,
+                                   float trans_t)
+{
+    add(&Counts::distortions);
+    xdg_C_MTXLightPerspective(m, fov, aspect, scale_s * render_wide_scale(), scale_t, trans_s, trans_t);
+}
+#endif
+
+#if defined(XDH_screen_texture_projection)
+XDG void XDH_screen_texture_projection(u32 m, float fov, float aspect, float scale_s, float scale_t, float trans_s,
+                                       float trans_t)
+{
+    add(&Counts::screen_textures);
+    xdg_C_MTXLightPerspective(m, fov, aspect, scale_s * render_wide_scale(), scale_t, trans_s, trans_t);
 }
 #endif
