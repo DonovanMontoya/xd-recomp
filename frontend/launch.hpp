@@ -121,7 +121,7 @@ inline bool child_ended(Child child,bool& success) {
   success=WIFEXITED(code)&&WEXITSTATUS(code)==0;return true;
 #endif
 }
-// Native source port preview. Its profile is the "native" folder inside the
+// Native source port. Its profile is the "native" folder inside the
 // launcher's profile. Play writes native.ini there and starts the port with it;
 // the port keeps its own raw memory card and controller profiles, and this never
 // writes Dolphin configuration. native_ini() writes absolute disc and card paths,

@@ -31,8 +31,8 @@ Dolphin-format replacement loader, profile paths, and how to test a pack.
 [Performance investigation](performance.md) records the measured Mac CPU
 bottlenecks, targeted fixes, original/60 Hz comparisons, and remaining limits.
 
-[Native source port](native-port.md) is the experimental branch work that compiles
-the completed xd-decomp source for the host: data-model strategy, platform layer,
+[Native source port](native-port.md) is the main version. It compiles the
+completed xd-decomp source for the host: data-model strategy, platform layer,
 milestones, and the measured compile census.
 
 For the reverse-engineering evidence behind the hooks, read

@@ -1,15 +1,16 @@
-# Native source port (experimental)
+# Native source port
 
 The xd-decomp project is complete for retail USA GXXE01. The port pins commit
 `b3e00f5`. A local rebuild on 2026-12-19 (WSL, the decomp's own pinned MWCC
 toolchain) reported 737 / 737 units linked, 100.00% code and 100.00% data
 matched. Both `main.dol` and the all-source `source.dol` reproduced retail SHA-1
-`ff9e752e…` byte for byte. This branch starts a port that compiles that C/C++
+`ff9e752e…` byte for byte. The port compiles that C/C++
 source for the host CPU, instead of translating `main.dol` and running it with
 ModernGekko's Dolphin-derived hardware and fallback CPU.
 
-The existing recompilation remains the playable alpha and the Galeforce
-launcher's default game path. Since 2026-12-20, the port links into one native
+The port is the main version of this project since 2026-12-21, and the launcher's
+default engine when a build is found. The older recompilation stays available, with
+its cheats, Companion and save slots. Since 2026-12-20, the port links into one native
 executable (`xd-native`) on Linux x86-64 and Windows x86-64, boots, renders
 through Aurora, and plays the opening through the first battle to the lab in
 measured runs (below). A save in the lab and a reload into it from a new process
@@ -307,8 +308,8 @@ Each milestone reports measurements, not just successful compilation.
 "Playable" here means milestones 3–7 are complete on all three platforms. The
 port ships through the existing Galeforce launcher, not a second app: the
 launcher keeps its disc import, verification, controller setup, save slots and
-backups, and gains a native-port game path. Until milestone 7, the recompiled
-build stays the launcher's default.
+backups, and gains a native-port game path. The owner made the port the default on
+2026-12-21, before milestone 7.
 
 Galeforce already bundles a pinned LLVM Clang and lld, and official LLVM
 releases include the PowerPC target. The player-side build would add `xdlower`,
@@ -328,7 +329,7 @@ name. The link checks every hook's host definition against the lowered
 signature, and every host declaration of a guest symbol against its definition. The port reads `native.ini` from the user directory
 (`build/user/native` in development), then applies command-line flags, and
 logs the effective values at start. In the launcher's dev build, a
-"Native (preview)" backend writes that file.
+"Native" engine writes that file.
 
 | Option | Flag / `native.ini` key | State |
 |---|---|---|

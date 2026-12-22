@@ -1,6 +1,9 @@
-# Pokémon XD recompilation prototype
+# Pokémon XD native port
 
-This is a separate experimental port project, based on ModernGekko-Template.
+The native source port ("Native source port" below) is the main version since
+2026-12-21. The older recompilation, based on ModernGekko-Template, stays in the
+tree; most rules above that section are about it. Its last state on its own is the
+`legacy/recomp` branch.
 The matching decompilation lives in the sibling `xd-decomp` repository.
 
 - Preserve the owner's configured Git author and signing identity. Use work-type
@@ -102,7 +105,7 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   are light. Generated modules and packaged apps stay private; source licensing
   does not establish eligibility for a game binary release.
 
-## Native source port (branch `feat/native-port`)
+## Native source port (main version)
 
 - `docs/native-port.md` is the plan and measured baseline. The port uses the guest
   model: `scripts/port_guest.py` compiles unmodified xd-decomp (pinned at
@@ -113,9 +116,9 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   Aurora. Guest code uses the System V convention on Windows x86-64, because the
   decomp calls through mismatched prototypes. Measured: opening battle to the lab
   with all play options on Linux and on Windows D3D12, and a lab save/reload round
-  trip on Windows. Windows runs so far used the WARP software adapter. Mac, a full
-  playthrough and parity are unmeasured, and the recomp stays the default path until
-  parity is measured. Report census, boot and frame results, never only
+  trip on Windows. Windows runs so far used the WARP software adapter. Mac plays
+  in a window on Metal. A full playthrough and parity are unmeasured. The launcher
+  defaults to the port when a build is found; a saved engine choice is kept. Report census, boot and frame results, never only
   compilation.
 - Guest patches live in `port/patches/xd-decomp-guest` (`port_tree.py --series guest`).
   Play options are host-side (`port/src/host/options.cpp`; `native.ini` in the user

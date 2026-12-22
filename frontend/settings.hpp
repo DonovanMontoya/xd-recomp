@@ -122,9 +122,9 @@ struct Settings {
 #endif
   int scale=1, anisotropy=-1, volume=100, speed=0, framerate=0;
   bool fullscreen=false, fps=true, vsync=true, textures=false, widescreen=false, auto_controls=true;
-  // Which game Play starts: 0 the recompiled game (default), 1 the native source
-  // port preview. msaa (1, 2, 4 or 8) applies to the native port only.
-  int backend_kind=0, msaa=1;
+  // Which game Play starts: 0 the older recompiled game, 1 the native source port
+  // (default). A saved choice is kept, since each engine has its own memory card. msaa (1, 2, 4 or 8) applies to the native port only.
+  int backend_kind=1, msaa=1;
   struct Option {const char* key;int value,lo,hi;};
   std::vector<Option> options={
     {"BattleSpeed",0,0,2},{"TextSpeed",0,0,2},{"SkipLogos",0,0,1},
@@ -167,7 +167,7 @@ struct Settings {
     s.textures=gfx.get("Settings","HiresTextures","False")=="True";
     s.framerate=own.number("Launcher","Framerate",0,0,1);
     s.widescreen=own.get("Launcher","Widescreen","False")=="True";
-    s.backend_kind=own.get("Launcher","Backend","Recomp")=="Native"?1:0;
+    s.backend_kind=own.get("Launcher","Backend","Native")=="Native"?1:0;
     s.msaa=own.number("Launcher","NativeMsaa",1,1,8);if(s.msaa&(s.msaa-1))s.msaa=1;
     s.volume=main.number("DSP","Volume",100,0,100);
     auto speed=main.get("Core","EmulationSpeed","1.0");
@@ -217,7 +217,7 @@ struct Settings {
     gfx.save();main.save();game.save();front.save();own.save();
   }
 };
-// Play options for the native source port preview (port/src/host/options.cpp).
+// Play options for the native source port (port/src/host/options.cpp).
 // The port rejects unknown keys, so only keys it accepts are written. Shared
 // options come from the recomp settings: framerate, widescreen, fullscreen,
 // scale (as internal resolution, N x 640x480) and anisotropy. Paths are absolute

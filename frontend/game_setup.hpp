@@ -50,7 +50,7 @@ inline constexpr char ModuleName[] = "gGXXE01_recomp.dylib";
 inline constexpr char ModuleName[] = "gGXXE01_recomp.so";
 #endif
 
-// The native source port preview (feat/native-port). Galeforce offers it only
+// The native source port. Galeforce offers it only
 // when the executable and its renderer library sit together in one of these
 // places, first match wins:
 //   1. an explicit --native PATH given to the launcher (renderer beside it);

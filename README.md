@@ -1,12 +1,68 @@
-# Pokémon XD recompilation prototype
+# Pokémon XD native port
 
-An experimental PC port project for Pokémon XD: Gale of Darkness. Bring your
-own retail USA disc image, run setup once, then use the launcher to configure
-controls and play. Launcher version: **0.7.0**.
+A native PC, Mac and Linux port of Pokémon XD: Gale of Darkness, built from the
+completed [matching decompilation](https://github.com/DonovanMontoya/xd-decomp).
+The game's own C and C++ source is compiled for your computer; there is no
+emulated CPU. You need your own retail USA disc image.
 
-This project includes substantial AI-generated code. Current testing is limited;
-read the status below before relying on it for a playthrough. No game downloads,
-assets, generated game modules, or ready-to-play game apps are provided.
+This project includes substantial AI-generated code. No game downloads, assets,
+built games or generated game code are provided.
+
+An older version, which recompiled the game's executable and ran it on
+Dolphin-derived hardware support, is still here. See
+[the older recompiled version](#the-older-recompiled-version).
+
+## Status
+
+| Platform | State |
+| --- | --- |
+| Mac (Apple Silicon) | Builds and plays in a window, with Metal |
+| Linux x86-64 | Builds and plays; tested headless with a software renderer |
+| Windows x86-64 | Builds and plays; tested with a software renderer, not yet with a graphics card |
+
+A scripted playthrough is in progress and has passed the ONBS chapter. The ending
+has not been reached, so a full playthrough is still unverified. Controllers have
+had little testing. Measured runs and known gaps are in
+[the native port guide](docs/native-port.md).
+
+Play options, all off by default except where the launcher's Mac package turns
+them on: widescreen, 60 FPS, higher resolution, anti-aliasing, fast text and battle
+speed. Cheats, the Companion, texture packs and save slots exist only in the
+older version for now. Each version keeps its own memory card.
+
+## Build the native port
+
+There is no one-step setup for the native port yet. You need Python 3.11 or
+newer, CMake, Ninja, Clang/LLVM 18 with the PowerPC target, and the disc extracted
+to `extracted/GXXE01`.
+
+```sh
+git clone https://github.com/DonovanMontoya/xd-recomp.git
+cd xd-recomp
+git submodule update --init lib/aurora
+git submodule update --init --checkout lib/xd-decomp
+git -C lib/xd-decomp submodule update --init extern/musyx
+
+export XD_CLANG=/path/to/clang XD_LLVM=/path/to/llvm-18
+python3 scripts/port_guest.py link       # build/port/guest/xd-native
+
+cmake -S port/render -B build/port/render -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/port/render --target xdrender
+cp build/port/render/libxdrender.* build/port/guest/
+
+build/port/guest/xd-native --widescreen --fps60
+```
+
+Windows game builds are cross-compiled from WSL. That, the Mac app package, all
+options and the debugging tools are covered in
+[the native port guide](docs/native-port.md). The launcher picks the native port
+by default when it finds a build.
+
+# The older recompiled version
+
+The rest of this page is about the older version. Its launcher version is
+**0.7.0**. The state of the project before the native port became the main version
+is on the `legacy/recomp` branch.
 
 ## Get started with the Galeforce app (Apple Silicon Mac)
 
@@ -130,7 +186,6 @@ native-coverage percentage.
 
 Only retail USA `GXXE01` revision 0 is supported. Setup verifies the original
 `main.dol` SHA-1: `ff9e752ead9914af0b363ae6c831a34ccce189d2`.
-This is separate from the [matching decompilation](https://github.com/DonovanMontoya/xd-decomp).
 
 For the implementation, start with the [technical documentation](docs/README.md).
 It covers CPU dispatch and fallback, hooks, rendering/timing, the Companion

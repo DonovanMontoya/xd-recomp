@@ -32,7 +32,7 @@ int main() {
   assert(restored.get("Settings","HiresTextures","")=="False");
   assert(xd::Ini(root/"GameSettings/GXXE01.ini").get("Video_Settings","SafeTextureCacheColorSamples","")=="0");
   // Backend choice and native-only MSAA persist under [Launcher]; native.ini maps shared options.
-  assert(t.backend_kind==0 && t.msaa==1);
+  assert(t.backend_kind==1 && t.msaa==1);
   {
     auto n=xd::Settings::load(root);n.backend_kind=1;n.msaa=4;n.framerate=1;n.widescreen=true;n.fullscreen=false;n.scale=3;n.anisotropy=4;n.save(root);
     auto m=xd::Settings::load(root);

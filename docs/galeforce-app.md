@@ -43,14 +43,14 @@ without asking for the disc again. The log is `Logs/setup.log`.
 disc image. `--disc PATH` starts setup from the command line, which is also used
 for screenshots and automation.
 
-## Native (preview) backend
+## Native engine
 
-The launcher can also start the native source port (`feat/native-port`,
-[`native-port.md`](native-port.md)). This is a development preview: it isn't in
-releases, and nothing here says the port boots, plays or matches the recomp.
+The launcher starts the native source port ([`native-port.md`](native-port.md)) by
+default when it finds a build. Packaged releases don't include the port yet, so they
+still prepare and run the recomp.
 
-- **When it appears.** **Display > Game engine** offers *Recomp* (the default)
-  and *Native (preview)* only when `xd-native` and its renderer library
+- **When it appears.** **Display > Game engine** offers *Native* (the default)
+  and *Recomp (older version)* only when `xd-native` and its renderer library
   (`libxdrender.so`, `libxdrender.dylib` or `xdrender.dll`) are in the same
   folder. The launcher looks, in order, at a path given with `--native PATH`, at
   its own folder, and then at the development build under the working directory
@@ -58,7 +58,7 @@ releases, and nothing here says the port boots, plays or matches the recomp.
   from the checkout, so a local port build is found without flags
   ([`find_native`](../frontend/game_setup.hpp)). If the port is missing, a saved
   *Native* choice falls back to the recomp and the saved choice is kept.
-- **Settings.** `[Launcher] Backend = Recomp|Native` and `NativeMsaa = 1|2|4|8`
+- **Settings.** `[Launcher] Backend = Native|Recomp` and `NativeMsaa = 1|2|4|8`
   in `xd-settings.ini`. These options are shared with the recomp: frame rate
   (`fps60`), screen shape (`widescreen`), fullscreen, resolution (`internal_scale`,
   N × 640×480) and texture filtering (`anisotropy`; *Game default* keeps the
@@ -83,7 +83,7 @@ releases, and nothing here says the port boots, plays or matches the recomp.
 ### Windows launcher (native only)
 
 Windows has no recomp (ModernGekko has no Windows path here), so the Windows
-launcher is built with `XD_NATIVE_ONLY`: it offers only *Native (preview)*, never
+launcher is built with `XD_NATIVE_ONLY`: it offers only *Native*, never
 loads ModernGekko, and doesn't prepare a disc. Extract the disc to
 `extracted/GXXE01` (or pass `--game DIR`) and build the port into
 `build/port/guest-win` (`xd-native.exe`, `xdrender.dll` and the DLLs beside it).

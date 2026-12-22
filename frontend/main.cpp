@@ -1,4 +1,4 @@
-// XD_NATIVE_ONLY builds the launcher for the native source port preview alone,
+// XD_NATIVE_ONLY builds the launcher for the native source port alone,
 // without the recomp (which needs ModernGekko). Windows builds are native-only.
 #if defined(_WIN32) && !defined(XD_NATIVE_ONLY)
 #define XD_NATIVE_ONLY 1
@@ -74,7 +74,7 @@ static pid_t play(const Paths& p,const xd::Settings& s) {
   return pid;
 }
 #endif
-// Native source port preview: xd::start_native (launch.hpp) writes native.ini
+// Native source port: xd::start_native (launch.hpp) writes native.ini
 // into the profile's "native" folder and starts the port, logging to
 // Logs/native.log. Development profile: build/user/native; packaged Mac app:
 // its Application Support folder.
@@ -293,8 +293,8 @@ int main(int argc,char** argv) try {
 #endif
   if(settings.backend!=backends[0] && settings.backend!=backends[1])settings.backend=backends[0];
   if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))throw std::runtime_error(SDL_GetError());
-  // "Native (preview)" appears only when the port is found; a saved choice of it
-  // falls back to the recomp otherwise, without changing the saved value.
+  // The native port is the default engine when it is found. Without it the launcher
+  // uses the recomp, without changing the saved value.
   {const char* base=SDL_GetBasePath();p.native=xd::setup::find_native(p.native,base?fs::path(base):fs::path{});}
 #ifdef XD_NATIVE_ONLY
   // Only the native port is offered, so there is no engine choice; Play explains
@@ -663,12 +663,12 @@ int main(int argc,char** argv) try {
       ui::title("Display");ui::section("display");
 #ifndef XD_NATIVE_ONLY
       if(native_available) {
-        const char* kinds[]={"Recomp","Native (preview)"};
-        choice("Game engine",settings.backend_kind==1?"Runs the native source port, an early preview: it may not boot or play correctly. It keeps its own memory card, and enhancements, cheats and Companion don't apply yet.":"The recompiled game. Recommended.",settings.backend_kind,kinds,2);
+        const char* kinds[]={"Recomp (older version)","Native"};
+        choice("Game engine",settings.backend_kind==1?"The main version, built from the game's source. It keeps its own memory card. Enhancements, cheats and Companion need the older version for now.":"The older recompiled version, with its own memory card. Enhancements, cheats and Companion work here.",settings.backend_kind,kinds,2);
       }
 #else
-      ui::row("Game engine","Native source port, an early preview: it may not boot or play correctly. It keeps its own memory card, and enhancements, cheats and Companion don't apply yet.");
-      ui::text("Native (preview)",16,ui::Ink,false);
+      ui::row("Game engine","The native port, built from the game's source. It keeps its own memory card. Enhancements, cheats and Companion aren't available yet.");
+      ui::text("Native",16,ui::Ink,false);
 #endif
       ImGui::BeginDisabled(native());
 #ifdef __APPLE__
@@ -706,7 +706,7 @@ int main(int argc,char** argv) try {
         // Native only: multisample anti-aliasing (1, 2, 4 or 8 samples).
         const char* samples[]={"Off","2x","4x","8x"};int level=settings.msaa>=8?3:settings.msaa>=4?2:settings.msaa>=2?1:0;
         ImGui::BeginDisabled(!native());
-        choice("Anti-aliasing (MSAA)",native()?"Smooths jagged edges. Higher settings need a faster GPU.":"Native (preview) only.",level,samples,4);
+        choice("Anti-aliasing (MSAA)",native()?"Smooths jagged edges. Higher settings need a faster GPU.":"Native only.",level,samples,4);
         settings.msaa=1<<level;
         ImGui::EndDisabled();
       }
@@ -725,7 +725,7 @@ int main(int argc,char** argv) try {
     if(page==3) {
       ui::title("Controls");
       // The native port reads its own controller profiles in its profile folder.
-      if(native())ui::hint("These controls apply to Recomp. Native (preview) uses its own keyboard and gamepad setup.");
+      if(native())ui::hint("These controls apply to Recomp. Native uses its own keyboard and gamepad setup.");
       ImGui::BeginDisabled(native());
       ui::section("automatic");
       ui::row("Set up controls automatically",settings.auto_controls?"Each time you play, the keyboard and the first connected gamepad both control player 1.":"Your custom controller profile is used as saved.");
