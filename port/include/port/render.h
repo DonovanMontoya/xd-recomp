@@ -19,6 +19,11 @@ extern "C" {
 
 #define XDR_API_VERSION 6
 
+/* Lens flares use the 2D screen's orthographic projection but belong to the wide scene.
+   The host marks them with this depth scale ([2][2]); they are flat at depth 0, so it
+   changes nothing they draw. XD's own 2D uses 1/30000. */
+#define XDR_FLARE_DEPTH_SCALE (1.0f / 40000.0f)
+
 typedef struct {
     uint32_t api_version;   /* XDR_API_VERSION */
     uint8_t* memory;        /* host address of guest physical address 0 */

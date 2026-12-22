@@ -39,6 +39,9 @@ XDG void XDH_panel_projection_ORIG(s32 layer);
 XDG u32 xdg_GSgfxLayerFindByID(s32 id);
 XDG s32 xdg_winSpriteGetLayerID(u32 window, u32 sprite);
 #endif
+#if defined(XDH_flare_projection)
+XDG void xdg_GSmtx44Ortho(u32 m, float t, float b, float l, float r, float n, float f);
+#endif
 #if defined(XDH_distortion_projection) || defined(XDH_screen_texture_projection)
 XDG void xdg_C_MTXLightPerspective(u32 m, float fov, float aspect, float scale_s, float scale_t, float trans_s,
                                    float trans_t);
@@ -241,6 +244,14 @@ XDG void XDH_panel_projection(s32 id)
     const float scale = render_wide_scale();
     if (!g_panel_side || scale >= 1.0f) return;
     if (const u32 layer = xdg_GSgfxLayerFindByID(id)) wrf32(layer + 0xD5C, float(-g_panel_side) * (1.0f / scale - 1.0f));
+}
+#endif
+
+#if defined(XDH_flare_projection)
+XDG void XDH_flare_projection(u32 m, float t, float b, float l, float r, float n, float f)
+{
+    xdg_GSmtx44Ortho(m, t, b, l, r, n, f);
+    if (render_wide_scale() < 1.0f) wrf32(m + 0x28, XDR_FLARE_DEPTH_SCALE);  // [2][2]
 }
 #endif
 

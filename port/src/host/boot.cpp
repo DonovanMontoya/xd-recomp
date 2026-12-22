@@ -10,6 +10,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 using namespace xdh;
 
@@ -41,6 +46,16 @@ int main(int argc, char** argv)
     std::string card_a;
     options_parse(argc, argv, card_a);
     options_log();
+#ifdef _WIN32
+    // Every orderly exit shuts the renderer down first. Unloading its DLLs afterwards runs
+    // their destructors in an order the shader compiler does not survive on real GPUs
+    // (0x80000003 in dxcompiler.dll), so end the process here instead. Registered first,
+    // this runs after the other exit handlers.
+    std::atexit([] {
+        std::fflush(nullptr);
+        TerminateProcess(GetCurrentProcess(), 0);
+    });
+#endif
     sampler_start();
 
     if (int rc = xd_guest_start(XD_MEM1_SIZE, kStaticBase, kStaticLimit - kStaticBase, kStackTop)) {

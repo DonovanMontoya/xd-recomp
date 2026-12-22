@@ -132,6 +132,7 @@ struct Bridge {
     u64 skipped_vertices = 0;  // position index all ones
 
     AuroraReadbackStream readback = 0;
+    u64 capture_key = 0;  // new for each capture: a stream keeps returning its last completed one
     std::string capture_path;
     bool capture_issued = false;
     u32 capture_width = 0, capture_height = 0, capture_frame = 0;
@@ -435,7 +436,7 @@ void poll_capture()
 {
     if (!g.capture_issued) return;
     g.capture_pixels.resize(size_t(g.capture_width) * g.capture_height * 4);
-    AuroraReadbackDest dest = {1, g.capture_pixels.data(), u32(g.capture_pixels.size()), GX_FALSE};
+    AuroraReadbackDest dest = {g.capture_key, g.capture_pixels.data(), u32(g.capture_pixels.size()), GX_FALSE};
     if (AuroraReadbackGet(g.readback, &dest, 1) && dest.found) write_capture();
 }
 
@@ -471,7 +472,7 @@ void efb_copy(u32 value)
     if (value & (1u << 14)) {
         if (!g.capture_path.empty() && !g.capture_issued && g.in_frame) {
             flush();
-            g.capture_issued = AuroraReadbackCaptureColor(g.readback, 1, &g.capture_width, &g.capture_height);
+            g.capture_issued = AuroraReadbackCaptureColor(g.readback, ++g.capture_key, &g.capture_width, &g.capture_height);
             g.capture_frame = g.frame;
         }
         aurora_cmd(GX_AURORA_LOAD_DISP_COPY_SRC);
@@ -837,12 +838,14 @@ void wide_trace(const char* kind, u32 fmt, const u8* vertices, u32 count, u32 ve
     }
     std::fprintf(stderr,
                  "[xd-wide] f%u %-10s %s p=[%g %g %g %g %g %g] vp=[%g %g c%g,%g] comps %d n %u tex %d ndc x[%.2f,%.2f] "
-                 "y[%.2f,%.2f]\n",
+                 "y[%.2f,%.2f] sc x[%d,%d] #%llu\n",
                  g.frame, kind, w.proj[6] == GX_ORTHOGRAPHIC ? "ortho" : "persp", double(bits_f(w.proj[0])),
                  double(bits_f(w.proj[1])), double(bits_f(w.proj[2])), double(bits_f(w.proj[3])),
                  double(bits_f(w.proj[4])), double(bits_f(w.proj[5])), double(2 * w.vp[0]), double(-2 * w.vp[1]),
                  double(w.vp[3] - 342), double(w.vp[4] - 342), (g.vat[0][fmt] & 1) ? 3 : 2, count,
-                 int(!wide_surface_candidate()), double(lo[0]), double(hi[0]), double(lo[1]), double(hi[1]));
+                 int(!wide_surface_candidate()), double(lo[0]), double(hi[0]), double(lo[1]), double(hi[1]),
+                 int((g.bp[0x20] >> 12) & 0x7FF) - 342, int((g.bp[0x21] >> 12) & 0x7FF) - 342,
+                 (unsigned long long)w.draws);
 }
 
 // XDR_WIDE_AUDIT=1 logs each kind of draw that was kept 4:3 although it reaches both
@@ -860,6 +863,43 @@ bool wide_full_width_band(const u8* vertices, u32 count, u32 vertex, u32 fmt, u3
     }
     return xd::wide::full_width_band(points);
 }
+
+// The normalized screen bounds of a single quad.
+struct Bounds {
+    float left = 2.0f, right = -2.0f, bottom = 2.0f, top = -2.0f;
+};
+bool wide_quad_bounds(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 primitive, Bounds& out)
+{
+    if (primitive != GX_QUADS || count != 4) return false;
+    for (u32 v = 0; v < 4; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 0.0001f) return false;
+        const float x = clip[0] / clip[2], y = clip[1] / clip[2];
+        out.left = std::min(out.left, x), out.right = std::max(out.right, x);
+        out.bottom = std::min(out.bottom, y), out.top = std::max(out.top, y);
+    }
+    return true;
+}
+
+// The Pokemon Storage backdrop is a pattern in mirrored halves, each from one screen edge to
+// just past the centre and over half the screen high. No half covers the screen on its own,
+// but together they do, so each keeps the full width.
+bool wide_backdrop_half(const Bounds& q)
+{
+    const bool left = std::abs(q.left + 1.0f) < 0.01f && q.right > 0.02f && q.right < 0.12f;
+    const bool right = std::abs(q.right - 1.0f) < 0.01f && q.left < -0.02f && q.left > -0.12f;
+    return (left || right) && q.top - q.bottom > 1.1f;
+}
+
+// XD draws the picture of a TV in a room as a small 2D quad in the top left corner, and
+// copies it to the TV's texture. The quad moves with the 4:3 screen, so the copy must too.
+void wide_record_corner(const Bounds& q)
+{
+    if (std::abs(q.left + 1.0f) > 0.004f || std::abs(q.top - 1.0f) > 0.004f) return;
+    if (q.right > 0.0f || q.bottom < 0.0f || g.wide.remapped.size() > 64) return;
+    g.wide.remapped.push_back({0.0f, 0.0f, (q.right - q.left) * kLogicalCentre, (q.top - q.bottom) * 240.0f});
+}
+
 void wide_put_component(u8* p, float value, u32 type, u32 frac)
 {
     if (type == 4) {
@@ -1057,12 +1097,18 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
                     w.full_ortho++;
                     kind = "full-ortho";
                 } else {
+                    Bounds quad;
+                    if (wide_quad_bounds(vertices, count, vertex, fmt, primitive, quad)) wide_record_corner(quad);
                     proj[0] = f_bits(bits_f(proj[0]) * w.scale);
                     proj[1] = f_bits(bits_f(proj[1]) * w.scale);
                     w.ortho_ui++;
-                    kind = "ortho-ui";
-                    attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
-                    if (wide_compress_scissor(scissor, attached)) w.scissor_remaps++;
+                    if (std::abs(bits_f(proj[4]) - XDR_FLARE_DEPTH_SCALE) < 1e-7f) {
+                        kind = "flare";
+                    } else {
+                        kind = "ortho-ui";
+                        attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+                        if (wide_compress_scissor(scissor, attached)) w.scissor_remaps++;
+                    }
                 }
             } else if (!full_width) {
                 // The backdrop of a shadow texture shares its viewport with the models, and
@@ -1085,9 +1131,14 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             bool keep43 = false;
+            Bounds quad;
             if (wide_surface_candidate() && wide_fullscreen_quad(vertices, count, vertex, fmt, quads)) {
                 (ui ? w.full_ui : w.full_world)++;
                 kind = ui ? "full-ui" : "full-world";
+            } else if (full_width && ui && shift == 0.0f &&
+                       wide_quad_bounds(vertices, count, vertex, fmt, primitive, quad) && wide_backdrop_half(quad)) {
+                w.full_ui++;
+                kind = "full-half";
             } else if (full_width) {
                 proj[0] = f_bits(raw[0] * w.scale);
                 proj[1] = f_bits(raw[1] * w.scale);
@@ -1420,6 +1471,29 @@ void default_keyboard_bindings()
 
 } // namespace
 
+namespace {
+
+// A window larger than the desktop (1920x1080 on a scaled display, say) would open with
+// its title bar off the screen: shrink it to fit and centre it.
+void fit_window(SDL_Window* window)
+{
+    SDL_Rect area;
+    int w = 0, h = 0, x = 0, y = 0, top = 0, left = 0, bottom = 0, right = 0;
+    if (!window || !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area)) return;
+    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+    const int room_w = area.w - left - right, room_h = area.h - top - bottom;
+    if (w <= 0 || h <= 0 || room_w <= 0 || room_h <= 0 || (w <= room_w && h <= room_h)) return;
+    const double f = std::min(double(room_w) / w, double(room_h) / h);
+    w = int(w * f), h = int(h * f);
+    x = area.x + left + (room_w - w) / 2, y = area.y + top + (room_h - h) / 2;
+    SDL_SetWindowSize(window, w, h);
+    SDL_SetWindowPosition(window, x, y);
+    std::fprintf(stderr, "[xdr] window fitted to the desktop: %dx%d\n", w, h);
+}
+
+} // namespace
+
 XDR_EXPORT int xdr_init(const XdrConfig* config)
 {
     if (!config || config->api_version != XDR_API_VERSION) return 1;
@@ -1428,6 +1502,9 @@ XDR_EXPORT int xdr_init(const XdrConfig* config)
     AuroraConfig cfg{};
     cfg.appName = config->app_name ? config->app_name : "Pokemon XD";
     cfg.userPath = config->user_path;
+    // Shader caches stay in the profile. XD_CACHE_DIR shares one set between test profiles.
+    const char* cache = std::getenv("XD_CACHE_DIR");
+    cfg.cachePath = cache && *cache ? cache : config->user_path;
     cfg.desiredBackend = BACKEND_AUTO;
     cfg.vsync = config->vsync != 0;
     cfg.startFullscreen = config->fullscreen != 0;
@@ -1446,7 +1523,8 @@ XDR_EXPORT int xdr_init(const XdrConfig* config)
         cfg.surface.width = config->window_width ? config->window_width : 640;
         cfg.surface.height = config->window_height ? config->window_height : 480;
     }
-    aurora_initialize(0, nullptr, &cfg);
+    const AuroraInfo info = aurora_initialize(0, nullptr, &cfg);
+    if (!config->headless && !config->fullscreen) fit_window(info.window);
     if (config->internal_scale > 0) VISetFrameBufferScale(config->internal_scale);
     // Widescreen (preview): the content framebuffer takes the window aspect and
     // logical 640x480 viewports scale to it. Off keeps the 4:3 image pillarboxed.
@@ -1545,5 +1623,7 @@ XDR_EXPORT void xdr_shutdown(void)
     g.audio = nullptr;
     if (g.in_frame) aurora_end_frame();
     g.in_frame = false;
+    AuroraReadbackDestroyStream(g.readback);
+    g.readback = 0;
     aurora_shutdown();
 }
