@@ -16,12 +16,13 @@ using namespace xdh;
 namespace xdh {
 void debug_backtrace(const char* what);
 void check_static_guards();
+s32 fps60_lock_rate();  // hooks.cpp
+void fps60_set_lock(s32 rate);
 }
 
 XDG u8 xdg_GSgfxVideoGetVsyncRate();
 XDG u8 xdg_GSgfxVideoGetLockFrameActive();
 XDG s32 xdg_GSgfxVideoGetLockFrameRate();
-XDG void xdg_GSgfxVideoSetLockFrameRate(s32 rate);
 
 namespace {
 
@@ -161,15 +162,17 @@ void dump_at(u32 retrace)
 // 60 FPS (preview, --fps60): XD presents every second retrace while its frame
 // lock is active with rate 1. Clearing the lock rate before the game's own
 // pre-retrace callback lets it present on every retrace; the game's later
-// GSgfxVideoSetLockFrameRate(1) calls are undone at the next retrace. Game
+// GSgfxVideoSetLockFrameRate(1) calls are undone at the next retrace. Battle-start
+// effects and moving lifts count frames, so the game's own rate returns while one runs. Game
 // timing follows the measured frame time (GSgfxVideoGetLastRenderTime returns
 // it while the lock is active), and the VI clock, OSGetTime and audio rate are
 // unchanged. This mirrors the recomp's XD_60FPS hook.
 void fps60_retrace()
 {
-    if (xdg_GSgfxVideoGetVsyncRate() == 60 && xdg_GSgfxVideoGetLockFrameActive() == 1 &&
-        xdg_GSgfxVideoGetLockFrameRate() != 0) {
-        xdg_GSgfxVideoSetLockFrameRate(0);
+    if (xdg_GSgfxVideoGetVsyncRate() != 60 || xdg_GSgfxVideoGetLockFrameActive() != 1) return;
+    const s32 rate = fps60_lock_rate();
+    if (xdg_GSgfxVideoGetLockFrameRate() != rate) {
+        fps60_set_lock(rate);
         if (g_fps60_resets++ == 0) log("fps60: frame lock cleared at retrace %u", g_retraces);
     }
 }

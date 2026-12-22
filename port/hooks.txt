@@ -37,3 +37,19 @@ wrap      spriteSetEnv                                                          
 # Lens flares are drawn over the 2D screen like menus, whose off-screen parts stay hidden.
 # This marks their projection, so the bridge lets them reach the real screen edges.
 redirect  game/pxdvs/GSAPI/GSlensFlare/GSlensFlare.cpp::_ZL11lensPrepareP10GSgfxLayerlPA4_f -> GSmtx44Ortho   flare_projection
+
+# Battle-start effects and fades: everything fadeDaemon draws covers the whole screen. The
+# first rule knows when it runs; the second marks the 2D projection it draws with.
+wrap      fadeDaemon                                                                fade_daemon
+wrap      GSmtx44Ortho                                                              screen_projection
+# Nonzero callback in this work area: an effect that counts frames is running.
+export    game/pxdvs/app/fade/fade.cpp::_ZL9_fadeWork                               fade_work
+
+# 60 FPS: things that count frames instead of time. The first rule records the frame lock
+# the game asks for, which --fps60 overrides.
+wrap      GSgfxVideoSetLockFrameRate                                                frame_lock
+# Field scripts that move something themselves (the Citadark lifts) add a fixed step per frame.
+wrap      scriptFloorCharSetPos                                                     script_move
+redirect  _ZN9AppScript9cmpPeopleEiPN8GSscript11tigaVariantES2_ -> peopleSetPosXYZ   script_place
+# How far ahead of the hero the crate rooms look for a ledge to jump from.
+redirect  game/maximum/app/gimmick/gimmickBox.cpp::_ZL18_gimmickBoxCanJumpfPh -> timeGetLastFrameTime   ledge_frames

@@ -119,13 +119,16 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   with all play options on Linux and on Windows D3D12, and a lab save/reload round
   trip on Windows. Windows also ran the opening to the lab on an RTX 2080; its exit-crash and
   cold-start fixes are unconfirmed there. Mac plays in a window on Metal. A scripted
-  Linux playthrough reached the credits; parity and full Windows and Mac playthroughs
+  Linux playthrough reached the credits, also with widescreen and 60 FPS on (one room
+  needed 60 FPS off; since fixed); parity and full Windows and Mac playthroughs
   are unmeasured. The launcher
   defaults to the port when a build is found; a saved engine choice is kept. Report census, boot and frame results, never only
   compilation.
 - Guest patches live in `port/patches/xd-decomp-guest` (`port_tree.py --series guest`).
   Play options are host-side (`port/src/host/options.cpp`; `native.ini` in the user
   directory, default `build/user/native`). Never change guest source for an option.
+  With 60 FPS on, code that steps once per frame runs twice as fast: hold the game's own
+  frame lock while it runs (`fps60_lock_rate` in `hooks.cpp`) and measure its speed at both rates.
   Test runs use a copy of the card (`--card-a`) and their own `--user` directory.
 - `scripts/setup.py` (`NativeSetup`) is the player's path and must keep working from a
   fresh clone on Windows, Mac and Linux. `scripts/port_toolchain.py` finds or installs

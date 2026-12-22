@@ -20,7 +20,8 @@ Dolphin-derived hardware support, is still here. See
 | Linux x86-64 | Builds and plays; tested headless with a software renderer |
 | Windows x86-64 | Builds and plays; short graphics-card test passed; fixes for a crash on exit and slow first run await a retest |
 
-A scripted playthrough on Linux has finished the main story, credits included. Full
+A scripted playthrough on Linux has finished the main story, credits included,
+both with the original picture and with widescreen and 60 FPS. Full
 playthroughs on Windows and Mac are still unverified, and controllers have had little
 testing. Measured runs and known gaps are in
 [the native port guide](docs/native-port.md).

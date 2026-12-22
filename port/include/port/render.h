@@ -23,6 +23,8 @@ extern "C" {
    The host marks them with this depth scale ([2][2]); they are flat at depth 0, so it
    changes nothing they draw. XD's own 2D uses 1/30000. */
 #define XDR_FLARE_DEPTH_SCALE (1.0f / 40000.0f)
+/* Marks fades and battle-start effects in the same way: they cover the whole wide screen. */
+#define XDR_EFFECT_DEPTH_SCALE (1.0f / 50000.0f)
 
 typedef struct {
     uint32_t api_version;   /* XDR_API_VERSION */

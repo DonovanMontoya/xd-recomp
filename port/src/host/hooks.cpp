@@ -39,6 +39,24 @@ XDG void XDH_panel_projection_ORIG(s32 layer);
 XDG u32 xdg_GSgfxLayerFindByID(s32 id);
 XDG s32 xdg_winSpriteGetLayerID(u32 window, u32 sprite);
 #endif
+#if defined(XDH_fade_daemon) && defined(XDH_screen_projection)
+XDG void XDH_fade_daemon_ORIG();
+XDG void XDH_screen_projection_ORIG(u32 m, float t, float b, float l, float r, float n, float f);
+#endif
+#if defined(XDH_frame_lock) && defined(XDH_fade_work)
+extern "C" u32 XDH_fade_work;
+XDG u8 xdg_GSgfxVideoGetVsyncRate();
+XDG void XDH_frame_lock_ORIG(s32 rate);
+#endif
+#if defined(XDH_script_move)
+XDG s32 XDH_script_move_ORIG(s32 id, float x, float y, float z);
+#endif
+#if defined(XDH_script_place)
+XDG void xdg_peopleSetPosXYZ(u32 group, u32 resource, float x, float y, float z);
+#endif
+#if defined(XDH_ledge_frames) && !defined(XDH_text_frames)
+XDG s32 xdg_timeGetLastFrameTime();
+#endif
 #if defined(XDH_flare_projection)
 XDG void xdg_GSmtx44Ortho(u32 m, float t, float b, float l, float r, float n, float f);
 #endif
@@ -252,6 +270,93 @@ XDG void XDH_flare_projection(u32 m, float t, float b, float l, float r, float n
 {
     xdg_GSmtx44Ortho(m, t, b, l, r, n, f);
     if (render_wide_scale() < 1.0f) wrf32(m + 0x28, XDR_FLARE_DEPTH_SCALE);  // [2][2]
+}
+#endif
+
+#if defined(XDH_fade_daemon) && defined(XDH_screen_projection)
+namespace {
+bool g_in_fade = false;
+}
+
+// wrap fadeDaemon: draws the running fade or battle-start effect; it never switches threads.
+XDG void XDH_fade_daemon()
+{
+    g_in_fade = true;
+    XDH_fade_daemon_ORIG();
+    g_in_fade = false;
+}
+
+// wrap GSmtx44Ortho: marks the effects' projection, so the bridge stretches them over the
+// wide screen instead of keeping them in the 4:3 centre like menus.
+XDG void XDH_screen_projection(u32 m, float t, float b, float l, float r, float n, float f)
+{
+    XDH_screen_projection_ORIG(m, t, b, l, r, n, f);
+    if (g_in_fade && render_wide_scale() < 1.0f) wrf32(m + 0x28, XDR_EFFECT_DEPTH_SCALE);  // [2][2]
+}
+#endif
+
+#if defined(XDH_frame_lock) && defined(XDH_fade_work)
+namespace {
+s32 g_game_lock = 0;  // the lock rate the game last asked for
+u32 g_script_move = 0;       // the retrace in which a script last set a position
+u32 g_script_moving = 0;     // until this retrace, scripts count as moving something
+
+// A script that sets positions in one frame after another is moving something; a single
+// call only places it.
+void script_set_position()
+{
+    const u32 now = vi_retrace_count(), since = now - g_script_move;
+    if (since >= 1 && since <= 4) g_script_moving = now + 6;
+    g_script_move = now;
+}
+}
+
+namespace xdh {
+
+// Battle-start effects and the scripts of moving lifts advance one step per frame, so while
+// one runs --fps60 keeps the game's own rate.
+s32 fps60_lock_rate()
+{
+    return vi_retrace_count() < g_script_moving || rd32(XDH_fade_work + 0xC) ? g_game_lock : 0;
+}
+
+void fps60_set_lock(s32 rate) { XDH_frame_lock_ORIG(rate); }
+
+} // namespace xdh
+
+XDG void XDH_frame_lock(s32 rate)
+{
+    g_game_lock = rate;
+    XDH_frame_lock_ORIG(rate);
+}
+
+#if defined(XDH_script_move)
+// wrap scriptFloorCharSetPos: a script sets the position of a part of the room.
+XDG s32 XDH_script_move(s32 id, float x, float y, float z)
+{
+    script_set_position();
+    return XDH_script_move_ORIG(id, x, y, z);
+}
+#endif
+
+#if defined(XDH_script_place)
+// redirect AppScript::cmpPeople -> peopleSetPosXYZ: the same for a character or object.
+XDG void XDH_script_place(u32 group, u32 resource, float x, float y, float z)
+{
+    script_set_position();
+    xdg_peopleSetPosXYZ(group, resource, x, y, z);
+}
+#endif
+#endif
+
+#if defined(XDH_ledge_frames)
+// redirect _gimmickBoxCanJump -> timeGetLastFrameTime: the look-ahead is a distance per
+// frame. At one retrace per frame it ends short of the landing spot, and no ledge can be
+// jumped.
+XDG s32 XDH_ledge_frames()
+{
+    const s32 frames = xdg_timeGetLastFrameTime();
+    return settings().fps60 && frames == 1 ? 2 : frames;
 }
 #endif
 

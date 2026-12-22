@@ -91,6 +91,8 @@ struct Wide {
     struct Rect { float left, top, width, height; };
     std::vector<Rect> remapped;          // logical viewports remapped since the last EFB copy
     float pixels_x = 1.0f, pixels_y = 1.0f;  // framebuffer pixels per logical unit
+    struct Panel { int sides; float left, right, bottom, top; };
+    std::vector<Panel> panels;               // panels attached to the 4:3 edge, drawn in this frame
     std::vector<u8> extension;               // draws that replace a panel attached to the screen edge
     float tall_extent = 0.0f;            // bottom of a viewport past the 480 lines, since the last copy
     bool logged_first = false;
@@ -456,6 +458,7 @@ void next_frame()
     aurora::gx::fifo::xd_array_uploads_reset();
     g.stats.frames++;
     g.frame++;
+    g.wide.panels.clear();
     for (auto& size : g.emitted_size) size = 0;
     for (auto& t : g.tex) t.dirty = true;
     g.in_frame = aurora_begin_frame();
@@ -922,6 +925,47 @@ void wide_put_component(u8* p, float value, u32 type, u32 frac)
     *p = u8(raw);
 }
 
+// Battle-start effects stretch over the wide screen, except pictures of an object (the Poke
+// Balls): those are redrawn narrower around their own centre, so they keep their shape. In a
+// batch only the squares are such pictures; its other quads are the trails between them.
+void wide_keep_shapes(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 primitive)
+{
+    Wide& w = g.wide;
+    const u32 a = g.vat[0][fmt], type = (a >> 1) & 7, frac = (a >> 4) & 31;
+    const bool single = count == 4 && (primitive == GX_QUADS || primitive == GX_TRIANGLESTRIP);
+    if (!single && (primitive != GX_QUADS || count % 4 != 0)) return;
+    if (((g.vcd_lo >> 9) & 3) != 1 || type != 4 || wide_surface_candidate()) return;  // direct float positions
+    u32 offset = 0;
+    for (int i = 0; i < 9; i++) offset += (g.vcd_lo >> i) & 1;
+    std::vector<u8> out = {u8(primitive | fmt), u8(count >> 8), u8(count)};
+    out.insert(out.end(), vertices, vertices + count * vertex);
+    bool changed = false;
+    for (u32 q = 0; q < count; q += 4) {
+        float x[4], y[4], cx = 0.0f, cy = 0.0f, lo = 1e9f, hi = -1e9f;
+        u8* at = out.data() + 3 + q * vertex + offset;
+        for (u32 v = 0; v < 4; v++) {
+            x[v] = wide_component(at + v * vertex, type, frac), y[v] = wide_component(at + v * vertex + 4, type, frac);
+            cx += x[v] / 4.0f, cy += y[v] / 4.0f;
+            lo = std::min(lo, x[v]), hi = std::max(hi, x[v]);
+        }
+        if (!(hi - lo < 480.0f)) continue;
+        // A square: every corner equally far from the centre, and the two shorter distances
+        // between any three corners equal.
+        float far = 0.0f, near = 1e9f, side[3] = {};
+        for (u32 v = 0; v < 4; v++) {
+            const float d = std::hypot(x[v] - cx, y[v] - cy);
+            far = std::max(far, d), near = std::min(near, d);
+        }
+        for (u32 v = 0; v < 3; v++) side[v] = std::hypot(x[v] - x[(v + 1) % 3], y[v] - y[(v + 1) % 3]);
+        std::sort(side, side + 3);
+        const bool square = far - near < 0.02f * far && side[1] - side[0] < 0.02f * side[1];
+        if (!single && !square) continue;
+        for (u32 v = 0; v < 4; v++) wide_put_component(at + v * vertex, cx + (x[v] - cx) * w.scale, type, frac);
+        changed = true;
+    }
+    if (changed) w.extension = std::move(out);
+}
+
 // 2D that XD attaches to the 4:3 screen edge (the save screen's name and time panels, the
 // main menu's button bar) would end in mid-air on a wide screen. Such a quad is redrawn as
 // two: the panel up to a few pixels short of its edge, and a strip that repeats the column
@@ -1002,6 +1046,36 @@ int wide_extend_panel(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 pr
     }
     return attached;
 }
+
+// The sides on which a 2D draw may pass the 4:3 edge: those of the panel it reaches the edge
+// with, or of an attached panel drawn before it that it lies on (text on a sliding menu).
+int wide_panel_sides(const u8* vertices, u32 count, u32 vertex, u32 fmt, u32 primitive)
+{
+    Wide& w = g.wide;
+    const int attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+    if (!attached && w.panels.empty()) return 0;
+    Bounds b;
+    for (u32 v = 0; v < count; v++) {
+        float clip[3];
+        if (!wide_clip(vertices + v * vertex, fmt, clip) || std::abs(clip[2]) < 0.0001f) return attached;
+        const float x = clip[0] / clip[2], y = clip[1] / clip[2];
+        b.left = std::min(b.left, x), b.right = std::max(b.right, x);
+        b.bottom = std::min(b.bottom, y), b.top = std::max(b.top, y);
+    }
+    if (attached) {
+        if (w.panels.size() < 64) w.panels.push_back({attached, b.left, b.right, b.bottom, b.top});
+        return attached;
+    }
+    int sides = 0;
+    const float middle = (b.bottom + b.top) / 2.0f;
+    for (const auto& p : w.panels) {
+        if (middle < p.bottom || middle > p.top) continue;
+        if ((p.sides & 1) && b.left < -1.0f && b.right <= p.right + 0.01f) sides |= 1;
+        if ((p.sides & 2) && b.right > 1.0f && b.left >= p.left - 0.01f) sides |= 2;
+    }
+    return sides;
+}
+
 void wide_audit(const char* kind, u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primitive)
 {
     static const bool on = std::getenv("XDR_WIDE_AUDIT") != nullptr;
@@ -1101,10 +1175,13 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
             const float vp_width = 2.0f * vp[0], vp_centre = vp[3] - 342.0f;
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             if (wide_ortho_ui() && full_width && width > 600.0f && width < 700.0f) {
-                if (wide_fullscreen_quad(vertices, count, vertex, fmt, quads) ||
+                const bool effect = std::abs(bits_f(proj[4]) - XDR_EFFECT_DEPTH_SCALE) < 1e-7f;
+                if (effect) wide_keep_shapes(vertices, count, vertex, fmt, primitive);
+                if (effect ||
+                    wide_fullscreen_quad(vertices, count, vertex, fmt, quads) ||
                     wide_full_width_band(vertices, count, vertex, fmt, primitive)) {
                     w.full_ortho++;
-                    kind = "full-ortho";
+                    kind = effect ? "effect" : "full-ortho";
                 } else {
                     Bounds quad;
                     if (wide_quad_bounds(vertices, count, vertex, fmt, primitive, quad)) wide_record_corner(quad);
@@ -1115,7 +1192,7 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
                         kind = "flare";
                     } else {
                         kind = "ortho-ui";
-                        attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+                        attached = wide_panel_sides(vertices, count, vertex, fmt, primitive);
                         if (wide_compress_scissor(scissor, attached)) w.scissor_remaps++;
                     }
                 }
@@ -1155,7 +1232,7 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
                     w.ui++;
                     keep43 = true;
                     kind = shift != 0.0f ? "ui-edge" : "ui";
-                    if (shift == 0.0f) attached = wide_extend_panel(vertices, count, vertex, fmt, primitive);
+                    if (shift == 0.0f) attached = wide_panel_sides(vertices, count, vertex, fmt, primitive);
                     else attached = 3;  // a full-width scissor reaches both screen edges
                 } else {
                     w.world++;
