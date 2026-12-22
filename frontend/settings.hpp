@@ -131,7 +131,7 @@ struct Settings {
     {"CameraDistance",100,75,150},{"CameraSensitivity",100,25,200},{"FreeCamera",0,0,1},
     {"UiScale",100,80,120},{"UiEdges",0,0,1},{"Music",100,0,100},{"Effects",100,0,100},
     {"Cries",100,0,100},{"ReduceFlashes",0,0,1},{"ReduceShake",0,0,1},{"HighContrast",0,0,1},
-    {"SaveSlot",0,0,4},{"BackupMinutes",5,0,30},{"RecoveryMinutes",0,0,30},
+    {"SaveSlot",0,0,4},{"NativeSlot",0,0,4},{"BackupMinutes",5,0,30},{"RecoveryMinutes",0,0,30},
     {"DeadZone",15,0,50},{"PromptStyle",0,0,2},
     {"CatchRate",0,0,3},{"SnagRetry",0,0,1},{"PurifySpeed",0,0,3},{"HmForget",0,0,1},
     {"ExpRate",0,0,3},{"ExpShare",0,0,1},{"InfiniteItems",0,0,1},{"KeepMoney",0,0,1},
@@ -219,8 +219,9 @@ struct Settings {
 };
 // Play options for the native source port (port/src/host/options.cpp).
 // The port rejects unknown keys, so only keys it accepts are written. Shared
-// options come from the recomp settings: framerate, widescreen, fullscreen,
-// scale (as internal resolution, N x 640x480) and anisotropy. Paths are absolute
+// options come from the recomp settings: framerate, widescreen, fullscreen, scale (as
+// internal resolution, N x 640x480), anisotropy, volume, text and battle speed. VSync is
+// left at the port's default: it paces frames itself and presents without tearing. Paths are absolute
 // so the result does not depend on the port's working directory. Nothing here
 // touches Dolphin configuration.
 inline std::string native_ini(const Settings& s,const fs::path& disc,const fs::path& card) {
@@ -233,10 +234,13 @@ inline std::string native_ini(const Settings& s,const fs::path& disc,const fs::p
   out+="fps60 = "+on(s.framerate==1)+"\n";
   out+="widescreen = "+on(s.widescreen)+"\n";
   out+="fullscreen = "+on(s.fullscreen)+"\n";
-#ifdef __APPLE__
   // Widescreen follows the window's shape, and the port's default window is 4:3.
   if(s.widescreen)out+="window = 1280x720\n";
-#endif
+  // "Instant" dialogue exists only in the recomp; Fast is the port's quickest.
+  out+=std::string("text_speed = ")+(s.option("TextSpeed")>0?"fast":"normal")+"\n";
+  const char* battle[]={"1","1.5","2"};
+  out+=std::string("battle_speed = ")+battle[std::clamp(s.option("BattleSpeed"),0,2)]+"\n";
+  out+="volume = "+std::to_string(std::clamp(s.volume,0,100))+"\n";
   int msaa=s.msaa;if(msaa<1 || msaa>8 || (msaa&(msaa-1)))msaa=1;
   out+="msaa = "+std::to_string(msaa)+"\n";
   // The recomp's Dolphin levels 0-4 are 1x-16x; "game default" (-1) keeps the port's own default.

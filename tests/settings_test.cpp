@@ -38,9 +38,10 @@ int main() {
     auto m=xd::Settings::load(root);
     assert(m.backend_kind==1 && m.msaa==4 && xd::Ini(root/"xd-settings.ini").get("Launcher","Backend","")=="Native");
     auto ini=xd::native_ini(m,"/games/GXXE01","/profile/native/MemoryCardA.USA.raw");
-    for(auto line:{"fps60 = on\n","widescreen = on\n","fullscreen = off\n","msaa = 4\n","anisotropy = 16\n","internal_scale = 3\n",
+    for(auto line:{"fps60 = on\n","widescreen = on\n","fullscreen = off\n","msaa = 4\n","anisotropy = 16\n","internal_scale = 3\n","window = 1280x720\n","text_speed = fast\n","battle_speed = 1.5\n","volume = 37\n",
                    "disc = /games/GXXE01\n","card_a = /profile/native/MemoryCardA.USA.raw\n"})
       assert(ini.find(line)!=std::string::npos);
+    m.widescreen=false;assert(xd::native_ini(m,"/d","/c").find("window")==std::string::npos);
     m.anisotropy=-1;assert(xd::native_ini(m,"/d","/c").find("anisotropy")==std::string::npos);
     m.anisotropy=0;assert(xd::native_ini(m,"/d","/c").find("anisotropy = 1\n")!=std::string::npos);
     bool rejected=false;try{xd::native_ini(m,"/d\nmsaa = 8","/c");}catch(const std::runtime_error&){rejected=true;}assert(rejected);

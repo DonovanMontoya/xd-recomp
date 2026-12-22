@@ -10,6 +10,9 @@
 #ifndef XD_NATIVE_ONLY
 #include "frontend_config.hpp"
 #endif
+#ifdef _WIN32
+#include <shellapi.h>
+#endif
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -80,12 +83,37 @@ static pid_t play(const Paths& p,const xd::Settings& s) {
 // its Application Support folder.
 static xd::Child play_native(const Paths& p,const xd::Settings& s) {
 #ifdef XD_NATIVE_ONLY
-  if(p.native.empty())throw std::runtime_error(std::string("The native port wasn't found. Build ")+xd::setup::NativeName+" and "+
-                                               xd::setup::NativeRenderer+" into "+xd::setup::NativeDevDir+", or pass --native.");
-  if(!fs::is_regular_file(p.game/"sys/main.dol"))throw std::runtime_error("Extract your Pokémon XD (USA) disc to "+p.game.string()+" first.");
+  if(p.native.empty() || !fs::is_regular_file(p.game/"sys/main.dol"))throw std::runtime_error("The game isn't set up yet.");
 #endif
   return xd::start_native(p.native,p.user,s,p.game);
 }
+#ifdef XD_NATIVE_ONLY
+// The checkout this launcher was built in (build/launcher-*), so it can be opened
+// without arguments. Empty when it was moved elsewhere.
+static fs::path find_checkout() {
+  const char* base=SDL_GetBasePath();if(!base)return {};
+  std::error_code ec;
+  for(auto dir=fs::path(base);;dir=dir.parent_path()) {
+    if(fs::is_regular_file(dir/"scripts/setup.py",ec))return dir;
+    if(dir==dir.parent_path())return {};
+  }
+}
+// Setup is a page served by scripts/setup.py, which also updates a finished build.
+static void open_setup(const fs::path& checkout,const fs::path& user) {
+  if(checkout.empty())throw std::runtime_error("Open the Setup file in the folder you downloaded the project to.");
+#ifdef _WIN32
+  // Through the shell: the setup window stays open and shows what it is doing.
+  const auto file=checkout/"Setup Windows.cmd";(void)user;
+  if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,checkout.c_str(),SW_SHOWNORMAL))<=32)
+    throw std::runtime_error("Open \"Setup Windows.cmd\" in "+checkout.string()+".");
+#elif defined(__APPLE__)
+  xd::spawn_logged({"/usr/bin/open",(checkout/"Setup Mac.command").string()},user/"Logs/settings.log","setup");
+#else
+  const auto python=checkout/".cache/tools-venv/bin/python3";
+  xd::spawn_logged({fs::is_regular_file(python)?python.string():"/usr/bin/python3",(checkout/"scripts/setup.py").string()},user/"Logs/settings.log","setup");
+#endif
+}
+#endif
 static std::vector<std::string> fields(const std::string& line) {
   std::vector<std::string> out;std::size_t start=0;
   for(std::size_t bar;(bar=line.find('|',start))!=std::string::npos;start=bar+1)out.push_back(line.substr(start,bar-start));
@@ -265,12 +293,21 @@ int main(int argc,char** argv) try {
     throw std::runtime_error("Window must be at least 820 x 680 and page must be 0 through 10.");
   if(p.screenshot_scale<1 || p.screenshot_scale>3 || (p.screenshot_scale!=1 && p.screenshot.empty()))
     throw std::runtime_error("--screenshot-scale requires --screenshot and a scale from 1 to 3.");
+#ifdef XD_NATIVE_ONLY
+  const auto checkout=find_checkout();
+  if(p.user.empty() && !checkout.empty()) {
+    // Opened by itself: the development profile, disc and port build of this checkout.
+    for(auto* path:{&p.game,&p.native,&p.screenshot})if(!path->empty())*path=fs::absolute(*path);
+    fs::current_path(checkout);p.user=checkout/"build/user";
+  }
+#endif
   if(p.user.empty())throw std::runtime_error("A dedicated --user-dir is required.");
 #ifdef XD_NATIVE_ONLY
   // No recomp: the native port reads the extracted disc (default extracted/GXXE01
   // under the working directory, as the port itself assumes). Play checks for it.
   xd::setup::Layout layout{{},p.user};
   const bool managed=false;
+  auto native_ready=[&]{return !p.native.empty() && fs::is_regular_file(p.game/"sys/main.dol");};
   p.game=fs::absolute(p.game.empty()?fs::path("extracted")/xd::setup::GameId:p.game);
 #else
   // Packaged builds prepare the game in the profile; development builds pass it in.
@@ -344,14 +381,13 @@ int main(int argc,char** argv) try {
   ImGui_ImplSDL3_InitForSDLRenderer(window,renderer);ImGui_ImplSDLRenderer3_Init(renderer);
   bool quit=false,dirty=false;xd::Child child{};int frames=0;std::string status="Settings save automatically and apply the next time the game starts.";
 #ifdef XD_NATIVE_ONLY
-  if(p.native.empty())status=std::string("The native port wasn't found. Build it into ")+xd::setup::NativeDevDir+" to play.";
-  else if(!fs::is_regular_file(p.game/"sys/main.dol"))status="Extract your Pokémon XD (USA) disc to "+p.game.string()+" to play.";
+  ready=native_ready();auto last_look=SDL_GetTicks();
 #endif
   std::vector<std::pair<std::string,std::string>> controllers;
   std::vector<SDL_Gamepad*> opened_gamepads;int capture_binding=-1;
   p.control=p.user/"Control"/xd::stamp();
   auto last_backup=SDL_GetTicks(),last_recovery=last_backup;
-  int active_slot=settings.option("SaveSlot");std::string backup_choice;
+  int active_slot=settings.option("SaveSlot"),active_native_slot=settings.option("NativeSlot");std::string backup_choice;
   struct Binding {const char* key;std::array<char,256> value{};};
   std::vector<Binding> bindings;
   const fs::path pad_path=p.user/"Config/GCPadNew.ini";
@@ -364,7 +400,7 @@ int main(int argc,char** argv) try {
     bindings.push_back(Binding{key});
   }
   load_bindings();
-  std::string controller;int page=p.screenshot_page;bool show_log=false;
+  Uint64 last_pads=0;std::string controller;int page=p.screenshot_page;bool show_log=false;
   auto refresh=[&] {
     for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);opened_gamepads.clear();
     controllers.clear();int count=0;auto* ids=SDL_GetJoysticks(&count);std::map<std::string,int> names;
@@ -386,7 +422,7 @@ int main(int argc,char** argv) try {
   bool focus_game=false;  // hand the keyboard to the game when its window opens
 #endif
   auto launch=[&] {
-    active_slot=settings.option("SaveSlot");
+    active_slot=settings.option("SaveSlot");active_native_slot=settings.option("NativeSlot");
     if(native()){child=play_native(p,settings);launched_native=true;}
 #ifdef XD_NATIVE_ONLY
     else{(void)prepare_controls;throw std::runtime_error("This launcher starts only the native port.");}
@@ -446,17 +482,32 @@ int main(int argc,char** argv) try {
       if(event.type==SDL_EVENT_DROP_FILE && managed && event.drop.data){std::lock_guard lock(picked_mutex);picked=event.drop.data;}
       ImGui_ImplSDL3_ProcessEvent(&event);if(event.type==SDL_EVENT_QUIT){if(child)status="Close the game window before closing settings.";else quit=true;}}
     auto setup=job.status();
+#ifdef XD_NATIVE_ONLY
+    // Setup runs beside this window: notice when it has finished (or moved) the game.
+    if(!child && SDL_GetTicks()-last_look>1000) {
+      last_look=SDL_GetTicks();const char* base=SDL_GetBasePath();
+      if(!fs::is_regular_file(p.native))p.native=xd::setup::find_native({},base?fs::path(base):fs::path{});
+      const bool now=native_ready();if(now && !ready)status="Your game is ready. Choose Play when you're set.";
+      ready=now;
+    }
+#endif
     if(managed) {
       std::string disc;{std::lock_guard lock(picked_mutex);disc.swap(picked);}
       if(!disc.empty() && !setup.running && !child){ready=false;job.start(layout,disc);setup=job.status();}
       if(setup.done && !ready){ready=true;page=0;status="Your game is ready. Choose Play when you're set.";}
     }
     if(bool success=false;child && xd::child_ended(child,success)) {
-      if(!launched_native && settings.option("BackupMinutes")>0)try{xd::backup_card(p.user,active_slot);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
+      if(settings.option("BackupMinutes")>0)try {
+        if(launched_native)xd::backup_native_card(p.user,active_native_slot);else xd::backup_card(p.user,active_slot);
+      }catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
       child={};status=success?"Game closed. Ready to play again.":"The game stopped unexpectedly. Open the log folder for details.";}
 #if defined(__APPLE__) && defined(XD_NATIVE_ONLY)
     if(focus_game && (!child || SDL_GetTicks()-last_backup>15000 || xd_mac_hand_focus(child)))focus_game=false;
 #endif
+    if(child && launched_native)try {
+      auto now=SDL_GetTicks();auto interval=settings.option("BackupMinutes");
+      if(interval>0 && now-last_backup>=static_cast<Uint64>(interval)*60000){last_backup=now;xd::backup_native_card(p.user,active_native_slot,true);}
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
     if(child && !launched_native)try {
       auto now=SDL_GetTicks();auto interval=settings.option("BackupMinutes");
       if(interval>0 && now-last_backup>=static_cast<Uint64>(interval)*60000){xd::backup_card(p.user,active_slot,true);last_backup=now;}
@@ -522,6 +573,23 @@ int main(int argc,char** argv) try {
       ImGui::PopFont();ImGui::EndDisabled();
     }
     ImGui::SetCursorScreenPos(ImVec2(origin.x+pad,top));
+#ifdef XD_NATIVE_ONLY
+    if(!ready) {
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(32*dpi,32*dpi));ImGui::PushStyleColor(ImGuiCol_Border,ui::v(ui::Line));
+      ImGui::BeginChild("setup",ImVec2(area.x-2*pad,bottom-top),ImGuiChildFlags_Borders|ImGuiChildFlags_AlwaysUseWindowPadding);
+      ImGui::PopStyleColor();ImGui::PopStyleVar();
+      const float column=std::min(600*dpi,ImGui::GetContentRegionAvail().x);ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+column);
+      ui::title("Set up your game");
+      ui::text("Setup opens in your browser. Choose your USA disc image there, and it builds the game on this computer. Nothing is uploaded and no game files are downloaded.",16,ui::Muted);
+      ImGui::Dummy(ImVec2(0,8*dpi));
+      if(ui::primary("Open setup",ImVec2(160*dpi,42*dpi)))try{open_setup(checkout,p.user);status="Setup is opening in your browser.";}catch(const std::exception& e){status=e.what();}
+      ImGui::Dummy(ImVec2(0,8*dpi));
+      if(p.native.empty())ui::hint((std::string("Not built yet: ")+xd::setup::NativeName+" in "+xd::setup::NativeDevDir+".").c_str());
+      if(!fs::is_regular_file(p.game/"sys/main.dol"))ui::hint(("No extracted disc in "+p.game.string()+".").c_str());
+      ui::hint("This window notices when setup has finished.");
+      ImGui::PopTextWrapPos();ImGui::EndChild();
+    } else
+#endif
     if(managed && !ready) {
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(32*dpi,32*dpi));
       ImGui::PushStyleColor(ImGuiCol_Border,ui::v(ui::Line));
@@ -623,10 +691,13 @@ int main(int argc,char** argv) try {
     // Pages are grouped by gaps: setup, the journey, your saves, then game files.
     ImGui::BeginChild("navigation",ImVec2(188*dpi,body_height),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground);
     const char* pages[]={"Display","Performance","Audio","Controls","Game","Camera","Accessibility","Saves","Cheats","Companion","Game files"};
+    // The native port has no camera, accessibility, cheat or Companion options yet.
+    auto offered=[&](int i){return native()?i==0 || (i>=2 && i<=4) || i==7 || (i==10 && !managed):i!=10 || managed;};
+    if(!offered(page))page=0;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(0,2*dpi));
     for(int i:{0,1,2,3,-1,4,5,6,-1,7,8,9,-1,10}) {
       if(i<0){ImGui::Dummy(ImVec2(0,12*dpi));continue;}
-      if(i==10 && !managed)continue;
+      if(!offered(i))continue;
       ImGui::PushID(i);auto pos=ImGui::GetCursorScreenPos();const ImVec2 size(ImGui::GetContentRegionAvail().x-8*dpi,36*dpi);
       if(ImGui::InvisibleButton("page",size))page=i;
       auto* d=ImGui::GetWindowDrawList();const ImVec2 end(pos.x+size.x,pos.y+size.y);
@@ -666,40 +737,40 @@ int main(int argc,char** argv) try {
         const char* kinds[]={"Recomp (older version)","Native"};
         choice("Game engine",settings.backend_kind==1?"The main version, built from the game's source. It keeps its own memory card. Enhancements, cheats and Companion need the older version for now.":"The older recompiled version, with its own memory card. Enhancements, cheats and Companion work here.",settings.backend_kind,kinds,2);
       }
-#else
-      ui::row("Game engine","The native port, built from the game's source. It keeps its own memory card. Enhancements, cheats and Companion aren't available yet.");
-      ui::text("Native",16,ui::Ink,false);
 #endif
-      ImGui::BeginDisabled(native());
+      if(!native()) {
 #ifdef __APPLE__
-      ui::row("Renderer",native()?"Recomp only.":"Metal is recommended on Mac.");
+        ui::row("Renderer","Metal is recommended on Mac.");
 #else
-      ui::row("Renderer",native()?"Recomp only.":"Vulkan is recommended with a hardware graphics driver.");
+        ui::row("Renderer","Vulkan is recommended with a hardware graphics driver.");
 #endif
-      if(ui::open_combo("##renderer",settings.backend=="OGL"?"OpenGL":settings.backend.c_str())) {
-        for(auto* backend:backends)if(ImGui::Selectable(std::string(backend)=="OGL"?"OpenGL":backend,settings.backend==backend)){settings.backend=backend;dirty=true;}
-        ImGui::EndCombo();
+        if(ui::open_combo("##renderer",settings.backend=="OGL"?"OpenGL":settings.backend.c_str())) {
+          for(auto* backend:backends)if(ImGui::Selectable(std::string(backend)=="OGL"?"OpenGL":backend,settings.backend==backend)){settings.backend=backend;dirty=true;}
+          ImGui::EndCombo();
+        }
       }
-      ImGui::EndDisabled();
-      const char* aspects[]={"Original 4:3","Widescreen 16:9"};int aspect=settings.widescreen?1:0;
-      choice("Screen shape",settings.widescreen?"Widens the camera and keeps the interface in proportion. Preview: some scenes still need checking.":"The game's original camera and proportions.",aspect,aspects,2);
+      const char* aspects[]={"Original 4:3",native()?"Widescreen":"Widescreen 16:9"};int aspect=settings.widescreen?1:0;
+      choice("Screen shape",settings.widescreen?(native()?"Shows more of the scene and keeps the interface in proportion. It follows the window, so wider screens fill too.":"Widens the camera and keeps the interface in proportion. Preview: some scenes still need checking."):"The game's original camera and proportions.",aspect,aspects,2);
       settings.widescreen=aspect==1;
       const char* scales[]={"Original (640 x 528)","2x (1280 x 1056)","3x (1920 x 1584)","4x (2560 x 2112)","5x (3200 x 2640)","6x (3840 x 3168)"};
       // The native port renders at N x 640 x 480 for the same choice.
       const char* native_scales[]={"Original (640 x 480)","2x (1280 x 960)","3x (1920 x 1440)","4x (2560 x 1920)","5x (3200 x 2400)","6x (3840 x 2880)"};
       int scale=settings.scale-1;choice("Resolution","Sharper 3D graphics. Higher settings need a faster GPU.",scale,native()?native_scales:scales,6);settings.scale=scale+1;
-      flag("Start in fullscreen",nullptr,settings.fullscreen);
+      flag("Start in fullscreen",native()?"F11 or Alt+Enter switches while you play.":nullptr,settings.fullscreen);
       auto toggle_min=ImGui::GetItemRectMin(),toggle_max=ImGui::GetItemRectMax();
       pointer_toggle={(toggle_min.x+toggle_max.x)/2,(toggle_min.y+toggle_max.y)/2};
+      if(!native()) {
       ui::section("interface","Game interface");
       slider("Interface size","Scales the game's menus and HUD. Preview: larger sizes can clip some menus.",settings.option("UiScale"),80,120,"%d%%");
       const char* positions[]={"Centered","Screen edges"};
       choice("HUD position","Screen edges needs widescreen. Preview.",settings.option("UiEdges"),positions,2);
+      }
     }
-    if(page==1) {
-      ui::title("Performance");ui::section("performance");
-      const char* rates[]={"Original","60 FPS (preview)"};
-      choice("Frame rate",settings.framerate?"Uses XD's own 60 Hz mode. Some effects and scenes may run with timing issues.":"Keeps the game's original frame rate, including its 60 FPS scenes.",settings.framerate,rates,2);
+    if(page==1 || (page==0 && native())) {
+      if(page==1)ui::title("Performance");
+      ui::section("performance",page==0?"Smoothness and quality":nullptr);
+      const char* rates[]={"Original",native()?"60 FPS":"60 FPS (preview)"};
+      choice("Frame rate",settings.framerate?native()?"Uses XD's own 60 Hz mode everywhere, at normal game speed.":"Uses XD's own 60 Hz mode. Some effects and scenes may run with timing issues.":"Keeps the game's original frame rate, including its 60 FPS scenes.",settings.framerate,rates,2);
       const char* filters[]={"Game default","1x","2x","4x","8x","16x"};int filter=settings.anisotropy+1;
       choice("Texture filtering","Keeps distant and angled surfaces clear.",filter,filters,6);settings.anisotropy=filter-1;
       if(native_available) {
@@ -710,26 +781,26 @@ int main(int argc,char** argv) try {
         settings.msaa=1<<level;
         ImGui::EndDisabled();
       }
-      ImGui::BeginDisabled(native());
-      flag("Vertical sync",native()?"Recomp only.":"Prevents screen tearing. Turn it off to compare performance.",settings.vsync);
-      flag("Show frame rate and game speed in the title bar",native()?"Recomp only.":"100% speed means normal game time. Lower values slow motion, audio, and input response.",settings.fps);
-      ImGui::EndDisabled();
+      if(!native())flag("Vertical sync","Prevents screen tearing. Turn it off to compare performance.",settings.vsync);
+      if(!native())flag("Show frame rate and game speed in the title bar","100% speed means normal game time. Lower values slow motion, audio, and input response.",settings.fps);
     }
     if(page==2) {
       ui::title("Audio");ui::section("audio");
-      ImGui::BeginDisabled(native());slider("Volume",native()?"Recomp only.":"All game sound.",settings.volume,0,100,"%d%%");ImGui::EndDisabled();
-      slider("Music",nullptr,settings.option("Music"),0,100,"%d%%");
-      slider("Sound effects",nullptr,settings.option("Effects"),0,100,"%d%%");
-      slider("Pokémon cries","Preview.",settings.option("Cries"),0,100,"%d%%");
+      slider("Volume","All game sound.",settings.volume,0,100,"%d%%");
+      if(!native()) {
+        slider("Music",nullptr,settings.option("Music"),0,100,"%d%%");
+        slider("Sound effects",nullptr,settings.option("Effects"),0,100,"%d%%");
+        slider("Pokémon cries","Preview.",settings.option("Cries"),0,100,"%d%%");
+      }
     }
     if(page==3) {
       ui::title("Controls");
-      // The native port reads its own controller profiles in its profile folder.
-      if(native())ui::hint("These controls apply to Recomp. Native uses its own keyboard and gamepad setup.");
-      ImGui::BeginDisabled(native());
+      // The native port has the same keyboard layout built in and maps gamepads itself.
+      if(!native()) {
       ui::section("automatic");
       ui::row("Set up controls automatically",settings.auto_controls?"Each time you play, the keyboard and the first connected gamepad both control player 1.":"Your custom controller profile is used as saved.");
       if(bool automatic=settings.auto_controls;ui::toggle("##automatic",automatic)){settings.auto_controls=automatic;if(automatic)backup_pad();dirty=true;}
+      }
       ui::group("Keyboard");ImGui::Dummy(ImVec2(0,2*dpi));
       {
         static const std::pair<const char*,const char*> keys[]={{"Arrow keys","Move"},{"X","A"},{"Z","B"},{"C","X"},{"S","Y"},{"D","Z"},{"Q","L"},{"W","R"},
@@ -745,6 +816,14 @@ int main(int argc,char** argv) try {
         }
         ImGui::PopFont();ImGui::SetCursorScreenPos(ImVec2(left,at.y+height+6*dpi));ImGui::Dummy(ImVec2(0,0));
       }
+      if(native()) {
+        ui::section("native-gamepad","Gamepad");
+        ui::row("Connected gamepads","Gamepads work without setup and can be connected while you play. Buttons follow their position on a GameCube controller.");
+        if(SDL_GetTicks()-last_pads>2000){last_pads=SDL_GetTicks();refresh();}
+        if(controllers.empty()){ImGui::AlignTextToFramePadding();ui::text("None connected",16,ui::Muted,false);}
+        for(const auto& pad:controllers)ui::text(pad.first.c_str(),16,ui::Ink);
+        ui::end_rows();
+      } else {
       ui::section("gamepad","Gamepad");
       std::string chosen="Select a gamepad";for(const auto& [name,device]:controllers)if(device==controller)chosen=name;
       ui::row("Connected gamepad","The list updates when you open it.");
@@ -809,10 +888,17 @@ int main(int argc,char** argv) try {
           ImGui::PopID();
         }
       }
-      ui::end_rows();ImGui::EndDisabled();
+      ui::end_rows();
+      }
     }
     if(page==4) {
       ui::title("Game");ui::section("pace");
+      if(native()) {
+        const char* paces[]={"Original","1.5x faster","2x faster"};
+        choice("Battle pauses","Shortens the waits between battle actions. Animations keep their speed.",settings.option("BattleSpeed"),paces,3);
+        const char* texts[]={"Original","Fast"};int text=std::min(settings.option("TextSpeed"),1);
+        choice("Dialogue speed",nullptr,text,texts,2);if(text!=std::min(settings.option("TextSpeed"),1))settings.option("TextSpeed")=text;
+      } else {
       const char* battle_speeds[]={"Original","1.5x faster (preview)","2x faster (preview)"};
       choice("Battle animations","Speeds up attacks, animations and battle pauses. Music and menus keep normal speed.",settings.option("BattleSpeed"),battle_speeds,3);
       const char* text_speeds[]={"Original","Fast","Instant"};
@@ -826,12 +912,11 @@ int main(int argc,char** argv) try {
       choice("Purification speed","Applies to battles, walking, Call, scents and the Purify Chamber. You still finish at the Relic Stone.",settings.option("PurifySpeed"),purify_speeds,4);
       option_toggle("HM moves can be forgotten","HmForget","Lifts the HM block when learning moves and at the Move Deleter.");
       ui::section("speed","Speed and textures");
-      ImGui::BeginDisabled(native());
       const char* speeds[]={"Normal","1.5x","2x"};
-      choice("Game speed",native()?"Recomp only.":"Fast-forwards the whole game, sound included. It doesn't raise the frame rate.",settings.speed,speeds,3);
-      flag("Replacement textures",native()?"Recomp only.":"Needs a compatible texture pack in the texture folder. No pack is included.",settings.textures);
+      choice("Game speed","Fast-forwards the whole game, sound included. It doesn't raise the frame rate.",settings.speed,speeds,3);
+      flag("Replacement textures","Needs a compatible texture pack in the texture folder. No pack is included.",settings.textures);
       ui::row("Texture folder");if(ui::button("Open folder"))open_folder(p.user/"Load/Textures/GXXE01");
-      ImGui::EndDisabled();
+      }
     }
     if(page==5) {
       ui::title("Camera");ui::section("camera");
@@ -845,7 +930,36 @@ int main(int argc,char** argv) try {
       option_toggle("Turn off move camera shake","ReduceShake");
       option_toggle("High-contrast dialogue","HighContrast","Draws dialogue text in white with its original shadow, including colored words.");
     }
-    if(page==7) {
+    if(page==7 && native()) {
+      ui::title("Saves");ui::section("native-slot");
+      const char* slots[]={"Slot 1","Slot 2","Slot 3","Slot 4","Slot 5"};int& slot=settings.option("NativeSlot");
+      ui::row("Save slot","Each slot is its own memory card. A new slot starts empty; choose Continue in the game to load one.");
+      if(ui::combo("##native-slot",slot,slots,5)){dirty=true;backup_choice.clear();}
+      ui::section("native-backups","Backups");
+      slider("Back up automatically","While you play and when the game closes. Keeps the last 10 versions of this slot. Backups hold progress you've saved in the game.",settings.option("BackupMinutes"),0,30,minutes("BackupMinutes"));
+      ui::row("Back up now");
+      if(ui::button("Back up"))try {
+        const bool none=!fs::is_regular_file(xd::native_card_path(p.user,slot));
+        status=!xd::backup_native_card(p.user,slot).empty()?"Backup created.":none?"This slot has no save yet.":"The last backup is already up to date.";
+      }catch(const std::exception& e){status=e.what();}
+      auto backups=xd::native_backups(p.user,slot);
+      ui::row("Restore a backup",backups.empty()?"No backups for this slot yet.":"Your current save is backed up first.");
+      ImGui::BeginDisabled(backups.empty());ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-92*dpi);
+      if(ui::open_combo("##native-backups",backup_choice.empty()?"Choose...":xd::backup_label(backup_choice).c_str())) {
+        for(const auto& b:backups){auto id=b.stem().string();if(ImGui::Selectable((xd::backup_label(id)+"##"+id).c_str(),id==backup_choice))backup_choice=id;}
+        ImGui::EndCombo();
+      }
+      ImGui::EndDisabled();ImGui::SameLine(0,8*dpi);
+      ImGui::BeginDisabled(backup_choice.empty());
+      if(ImGui::Button("Restore",ImVec2(84*dpi,0)))try {
+        xd::restore_native_card(p.user,slot,xd::native_backup_root(p.user,slot)/(backup_choice+".raw"));backup_choice.clear();
+        status="Backup restored. Your previous save was backed up first.";
+      }catch(const std::exception& e){status=e.what();}
+      ImGui::EndDisabled();
+      ui::section("native-files");ui::row("Save files","Cards are raw GameCube images, which Dolphin can open too.");
+      if(ui::button("Open folder"))open_folder(xd::native_card_path(p.user,slot).parent_path());
+    }
+    if(page==7 && !native()) {
       ui::title("Saves");ui::section("slot");
       const char* slots[]={"Slot 1 (current card)","Slot 2","Slot 3","Slot 4","Slot 5"};
       ui::row("Save slot","Slots 2 to 5 start empty and each has its own memory card. Choose Continue in game to load it.");
@@ -985,6 +1099,15 @@ int main(int argc,char** argv) try {
         }
       }
     }
+#ifdef XD_NATIVE_ONLY
+    if(page==10) {
+      ui::title("Game files");ui::section("native-game");
+      ui::row("Pokémon XD: Gale of Darkness (USA)",("Extracted in "+p.game.string()).c_str());
+      if(ui::button("Open folder"))open_folder(p.game);
+      ui::row("Update or rebuild","Setup rebuilds only what changed. Saves and settings stay as they are. Close the game first.");
+      if(ui::button("Open setup"))try{open_setup(checkout,p.user);status="Setup is opening in your browser.";}catch(const std::exception& e){status=e.what();}
+    }
+#endif
     if(page==10 && managed) {
       ui::title("Game files");ui::section("files");
       std::string where=layout.root().string();
@@ -1013,7 +1136,10 @@ int main(int argc,char** argv) try {
       const float right=origin.x+area.x-pad,text_y=bottom+(footer-14*dpi)/2-1*dpi;
       ImGui::SetCursorScreenPos(ImVec2(origin.x+pad,text_y));
       ImGui::PushClipRect(ImVec2(origin.x+pad,bottom),ImVec2(right-logs_width-version_width-32*dpi,bottom+footer),true);
-      if(ready)ui::text(status.c_str(),14,ui::Muted,false);ImGui::PopClipRect();
+#ifndef XD_NATIVE_ONLY
+      if(ready)
+#endif
+      ui::text(status.c_str(),14,ui::Muted,false);ImGui::PopClipRect();
       ImGui::SetCursorScreenPos(ImVec2(right-logs_width-version_width-16*dpi,text_y));ui::text(version.c_str(),14,ui::Faint,false);
       ImGui::SetCursorScreenPos(ImVec2(right-logs_width,bottom+(footer-ImGui::GetFrameHeight())/2));
       if(ImGui::Button(logs))open_folder(p.user/"Logs");

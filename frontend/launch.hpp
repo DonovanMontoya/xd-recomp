@@ -3,7 +3,7 @@
 // without blocking the launcher. POSIX uses posix_spawn and waitpid; Windows uses
 // CreateProcessW and the process handle. start_native() is the launcher's whole
 // "Play" path for the native source port, shared with tests/native_launch_check.cpp.
-#include "settings.hpp"
+#include "saves.hpp"
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -130,7 +130,9 @@ inline bool child_ended(Child child,bool& success) {
 inline Child start_native(const fs::path& native,const fs::path& profile,const Settings& s,const fs::path& game,
                           const std::vector<std::string>& extra={}) {
   const auto user=fs::absolute(profile/"native"),config=user/"native.ini";
-  write_atomic(config,native_ini(s,game,user/"MemoryCardA.USA.raw"));
+  const auto card=fs::absolute(native_card_path(profile,s.option("NativeSlot")));
+  fs::create_directories(card.parent_path());
+  write_atomic(config,native_ini(s,game,card));
   std::vector<std::string> args={native.string(),"--config",config.string(),"--user",user.string()};
   args.insert(args.end(),extra.begin(),extra.end());
   // The same live directory and XD_* values as the recomp, for Companion and option parity.

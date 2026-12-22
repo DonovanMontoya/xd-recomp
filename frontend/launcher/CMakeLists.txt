@@ -1,6 +1,6 @@
-# Galeforce, native-only: the launcher for the native source port preview,
+# Galeforce, native-only: the launcher for the native source port,
 # without the recomp or ModernGekko. Windows uses this build (scripts/build-launcher-win.cmd).
-# Nothing here is Windows-specific, but only the Windows build has been tested.
+# scripts/setup.py builds it on Windows, Mac and Linux.
 #
 # SDL3 and Dear ImGui are the commits ModernGekko's pinned Dolphin vendor tree
 # uses for the recomp launcher (lib/ModernGekko -> vendor/dolphin RecompCore
