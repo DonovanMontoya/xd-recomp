@@ -1,136 +1,128 @@
 # First-time setup
 
-On an Apple Silicon Mac, the [Galeforce app](galeforce-app.md) prepares your disc without
-a source checkout or compiler. This guide covers building from source.
+Setup turns your own disc image into a game built on your computer. It opens a page
+in your browser, but everything runs locally: the disc is not sent anywhere, and
+nothing from the game is downloaded.
 
-The setup assistant opens in your browser, but runs on your computer. It accepts
-your disc image, verifies the extracted executable, prepares the local build,
-and opens the game settings. It does not download a game or send your disc to a
-remote service.
+This page is about the native port. For the older recompiled version, see
+[the last section](#the-older-version).
 
-This remains a source alpha. The assistant removes the separate extraction-tool
-installation and build commands; it does not remove the need for a compiler or
-platform development libraries. Native Windows game setup is not available yet.
+## What you need
 
-## Before opening setup
+- A 64-bit Windows PC, an Apple Silicon Mac, or x86-64 Linux.
+- Your retail USA disc image: `.rvz`, `.iso` or `.gcm`, game ID `GXXE01`,
+  revision 0. Extract ZIP or 7z archives first.
+- About 14 GB of free space while it builds, and an internet connection. On
+  Windows and Mac, setup downloads about 1 GB of build tools.
+- Python 3.11 or newer, Git and a C++ compiler. Setup checks for them and tells you
+  what is missing:
 
-Use a 64-bit Mac or Linux machine and your retail USA XD image (`.rvz`, `.iso`,
-or `.gcm`, game ID `GXXE01`, revision 0). Extract ZIP/7z archives first. Keep
-several gigabytes free for the imported disc, extracted data, dependencies, and
-compiled output; the first build can take a while.
+| | Python | Git and compiler |
+|---|---|---|
+| Windows | `Setup Windows.cmd` offers to install it | Install buttons on the page (Git; Visual Studio Build Tools, about 7 GB) |
+| Mac | From python.org or Homebrew | An install button for Apple's Command Line Tools, which include both |
+| Linux | From your distribution | One command to copy, for apt, dnf or pacman. It includes LLVM 18 |
 
-You need Python 3.11 or newer, Git, a C11/C++23 compiler, and `pkg-config`.
-Setup checks these basic tools and compiles a small compiler check. It installs
-CMake 4.4.4 and Ninja 1.13.0 into `.cache/tools-venv`, without modifying your
-system Python packages. Linux Python installations may need their distribution's
-`python3-venv` package.
+Setup installs CMake and Ninja inside the project's `.cache` folder, and on Windows
+and Mac LLVM 18 too. Your own versions are left alone. If LLVM 18 with its
+development files is already installed, setup uses it and skips the download.
 
-On macOS, install Xcode Command Line Tools (`xcode-select --install`) and a recent
-Python from python.org or your package manager. If you use Homebrew,
-`brew install python pkg-config` provides Python and pkg-config. Setup includes
-the usual Intel and Apple Silicon Homebrew paths when looking for tools.
-Current Mac build/launch behavior still needs device verification.
+Linux needs LLVM 18 from your distribution. Ubuntu 24.04 has it, and that is the
+system setup was tested on. Where the package is missing, as on current Arch, install
+LLVM and Clang 18 another way (apt.llvm.org has them for Debian and older Ubuntu) and
+set `XD_LLVM` to that folder before opening setup.
 
-On Linux, use a recent compiler (GCC 13 or newer is the established baseline).
-The runtime also needs platform development libraries. On Ubuntu/Mint, the
-existing `python3 scripts/local-sdk.py` helper can download development packages
-into `.cache/sdk`; corresponding system runtime libraries must already exist.
-It uses `apt-get download` and does not install system packages. Other
-distributions should use their own development packages. A missing library
-reported by CMake still needs attention; the assistant does not run sudo or
-silently install system packages.
-
-## Get the source once
+## Get the project and open setup
 
 ```sh
 git clone https://github.com/DonovanMontoya/xd-recomp.git
-cd xd-recomp
 ```
 
-Use a Git clone, not GitHub's source ZIP. The assistant fetches the pinned
-submodules through Git when you start setup. No separate manual submodule or
-dtk command is needed for this path.
+Use a Git clone, not the source ZIP. Setup fetches the pinned sources through Git.
 
-## Open the assistant
+- **Windows:** double-click `Setup Windows.cmd`.
+- **Mac:** double-click `Setup Mac.command`.
+- **Linux:** run `sh 'Setup Linux.sh'` in the project folder.
 
-- **Mac:** open `Setup Mac.command` in the checkout. It opens Terminal and your
-  default browser. Keep that Terminal window open.
-- **Linux:** run `sh 'Setup Linux.sh'` from the checkout.
-- **Either:** `./xd setup` or `python3 scripts/setup.py` opens the same assistant.
+Keep the window that opens until setup is done. If the browser doesn't open, use
+the address printed there. Opening the setup file again returns to the same page.
 
-If the browser doesn't open, use the local URL printed in Terminal. It has a
-random session path and changes when the assistant restarts. You do not need an
-account or internet access to that page; the build/tool downloads do need an
-internet connection.
+1. Fix anything the page lists as missing.
+2. Choose or drop your disc image. Setup starts by itself.
+3. When it finishes, select **Open the launcher**, then **Play**.
 
-1. Resolve anything listed under **Check this computer**.
-2. Select or drop your USA disc image into **Choose your game**. The browser
-   copies it to an ignored directory inside the checkout, with copy progress.
-   Existing imports are not overwritten. If a verified extraction already
-   exists, you can skip this step.
-3. Select **Prepare game**. The page shows
-   extraction/verification, build-tool setup, compiler checking, dependency
-   fetching, game/runtime building, and finishing. Expand **Build details** for
-   command output.
-4. Select **Open settings**, keep the original defaults for the first test,
-   configure your controller if needed, then choose **Play**.
+The page can also add a shortcut to the launcher.
 
-On Mac, finishing uses the existing rollback-capable installer to package the
-private local app at `build/mac/Pokemon XD.app`. That installer can open the app
-when it finishes. Once prepared, opening that app is the normal play path. On
-Linux, use `./xd settings` for later launches. There is no need to run the full
-setup before each session.
+To do the same without a browser, give the disc on the command line. It is then
+read where it is, without a copy:
 
-The settings launcher includes graphics, controls, audio, and optional game
-enhancements. Try optional previews individually after establishing that the
-original settings work. [Texture packs](texture-packs.md) have their own setup
-guide. Most options apply on the next game launch; settings is not an in-game
-overlay.
+```sh
+python3 scripts/setup.py --disc "/path/to/disc.rvz"
+```
 
-## Stopping and retrying
+## What setup does
 
-**Stop build** requests termination of the active build process group. It keeps
-the imported disc, saves, and completed build files. Reopen setup and retry to
-reuse them. A download can take until the next read/timeout to stop. Closing the
-browser tab alone does not stop setup; return to the printed URL while its
-Terminal process is running. Ctrl+C in that Terminal stops the assistant and
-requests build cancellation.
+| Step | |
+|---|---|
+| Extract and check your disc | Extracts to `extracted/GXXE01` and checks the SHA-1 of `main.dol` |
+| Get the build tools | CMake, Ninja and LLVM 18, each checked against a pinned hash or version |
+| Get the source code | The decompiled game source and the renderer, at pinned commits |
+| Build the game | Compiles about 1,200 files and links `xd-native` |
+| Build the renderer | Compiles the graphics library |
+| Build the launcher | And, on a Mac, wraps it as an app |
 
-The last selected imported disc is remembered under `build/setup`. Incomplete
-extractions are moved to `build/setup/incomplete-extraction-*` so a retry doesn't
-mistake them for a valid game. An existing final `extracted/GXXE01` that fails
-verification is left unchanged: move it aside after checking its contents, then
-retry. The assistant never silently replaces an existing final extraction or
-your original disc.
+The page works on a copy of the disc image inside the project and deletes that copy
+when setup finishes. Your original file is never changed.
 
-The full setup log is `build/setup/setup.log`. For a compiler/library error,
-read the first relevant diagnostic in **Build details**, install the missing
-prerequisite, then retry. Don't delete `build/user` to fix a build: it holds the
-development saves/profile. For downloads, confirm connectivity to GitHub and
-PyPI. A failed extraction-tool checksum is a hard failure; the tool is not run.
+## Updating
+
+```sh
+git pull
+```
+
+Then open setup again. It reuses what is still current and rebuilds the rest. Saves
+and settings are in `build/user`, which setup does not touch.
+
+## Stopping and problems
+
+**Stop** ends the current step. Finished work, your disc and your saves are kept, and
+starting again continues from there. Closing only the browser tab does not stop setup.
+
+- **A step failed:** open **Details** on the page. The full log is
+  `build/setup/setup.log`. Remove personal paths before sharing it.
+- **A download failed its check:** the file is not used. Start again.
+- **"The existing extracted/GXXE01 directory does not pass verification":** setup
+  never replaces an extraction it didn't recognise. Move that folder away and retry.
+- **Windows blocks the game after setup:** Smart App Control blocks unsigned
+  programs, and anything built on your own computer is unsigned. Setup warns when
+  it is on. Windows Security, under App & browser control, shows its setting.
+- **Your antivirus blocks a file during the build:** this happened once in testing.
+  Windows Defender's machine-learning check flagged `xdlower.exe`, a tool setup
+  compiles from this project's source (`port/tools/xdlower`). Other builds of the same
+  source passed. Setup never changes antivirus settings; start it again to build the
+  file afresh.
+- **Don't delete `build/user`** to fix a build. It holds your saves.
 
 ## What stays private
 
-Imports are stored under `iso/setup-import/<unique-id>/`. Extraction, generated
-code, modules, logs, and the local Mac app remain in ignored paths. Development
-saves/configuration use `build/user`; the Mac app uses its dedicated
-`~/Library/Application Support/Pokemon XD Recomp` profile. Your separate Dolphin
-installation is not used as a target for these writes.
+The disc copy, extraction, built game and logs stay in folders that Git ignores
+(`iso`, `extracted`, `.cache`, `build`). The built game contains game code, so don't
+share it. The page answers only this computer, at an address with a random path.
 
-The assistant listens only on loopback and accepts its session path and local
-origin. It isn't a remote installer or hosted upload service. Don't expose the
-port through a proxy or share its session URL. Keep logs and disc files out of
-public issues; summarize errors with personal paths removed.
+## The older version
 
-## Validation limits
+The recompiled version runs on Mac and Linux. Its setup is the same page:
 
-Synthetic tests cover import interruption, filename containment, duplicate
-imports, remembered paths, verified tool caching, wrong-disc failure staging,
-build failures, save preservation, and local HTTP routing. The real Linux dtk
-download/hash/version path and disc-info lookup were checked against a local
-GXXE01 RVZ. Browser rendering and prerequisite display were inspected.
+```sh
+python3 scripts/setup.py --older
+```
 
-This does not establish a fresh-machine full build, Mac interaction, game boot,
-frame progress, native/fallback counts, or gameplay correctness. Those remain
-separate device/runtime tests. Advanced/manual commands are documented in
-[the build pipeline](build-pipeline.md).
+It also needs `pkg-config` and a C++23 compiler (Xcode Command Line Tools, or GCC 13
+or newer). On Ubuntu and Mint, `python3 scripts/local-sdk.py` can download the
+development packages into `.cache/sdk` without installing them.
+
+On a Mac it makes `build/mac/Pokemon XD.app`; on Linux, open it later with
+`./xd settings`. Saves are in `build/user`, or in
+`~/Library/Application Support/Pokemon XD Recomp` for the packaged Mac app. Manual
+commands are in [the build pipeline](build-pipeline.md). A downloadable launcher for
+Apple Silicon is described in [the Galeforce app](galeforce-app.md).

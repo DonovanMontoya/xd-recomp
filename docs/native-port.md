@@ -9,8 +9,8 @@ source for the host CPU, instead of translating `main.dol` and running it with
 ModernGekko's Dolphin-derived hardware and fallback CPU.
 
 The port is the main version of this project since 2026-12-21, and the launcher's
-default engine when a build is found. The older recompilation stays available, with
-its cheats, Companion and save slots. Since 2026-12-20, the port links into one native
+default engine when a build is found. [Setup](getting-started.md) builds all of it from
+a disc image. The older recompilation stays available, with its cheats and Companion. Since 2026-12-20, the port links into one native
 executable (`xd-native`) on Linux x86-64 and Windows x86-64, boots, renders
 through Aurora, and plays the opening through the first battle to the lab in
 measured runs (below). A save in the lab and a reload into it from a new process
@@ -119,6 +119,7 @@ entry, the opening cinematic, the opening battle and the lab.
 | play6 | Linux (WSL), headless, `--deterministic`, `--battle-speed 2`, story checkpoints saved in game | From Cipher Lab B1 (flag 320) to the Phenac stadium field (flag 570) | Lovrina, Pyrite, ONBS, Rockspot, Miror B., Realgam and the Phenac Pre Gym were played through; checkpoint cards reload and continue. Of 638 logged runs, 637 exited with 0; one log has no exit code. No log shows a fault or assert. A hero freeze on Phenac's stairs was XD's own Miror B. radar alert waiting for A. The Egrog/Wazzle battle was lost three times: the two-Pokémon party is under-levelled. The Shadow Pokémon met from flag 481 on were knocked out, not snagged |
 | play7 | Linux (WSL), headless, `--deterministic`, `--battle-speed 2`, mostly with the renderer off, story checkpoints saved in game | From Phenac (flag 570) through Citadark Isle, Greevil and the credits (flag 970) to the opened Orre Colosseum (flag 980) | All 36 checkpoint legs replayed from their recorded input with exit code 0, a byte-identical card and a reload. No fault, assert or hang was seen. The final battle through the credits also ran with the renderer on (101,000 retraces). Snagging, purification, the PC, shops, evolution, TMs and the scooter worked. Some battles were retried from emulator-process snapshots; the replays contain only the winning input. The Orre Colosseum battles, most of Mt. Battle and purifying Lugia were not played. The two `--widescreen --fps60` runs covered less than planned, because recorded input drifts at 60 FPS |
 | play8w | Linux (WSL), headless, software renderer, `--deterministic --widescreen --window 854x480`, 60 FPS off | The 36 play7 legs (flags 570-980), each from its own card | All exit with 0. 7 of 36 cards match the 4:3 recording; in the other 29 the recorded input went off course. The plain replays match 36 of 36, and three of those 29 legs match with the renderer on in 4:3 and with `--widescreen` and no renderer. Widescreen draws objects 4:3 skips, which probably moves the game's random numbers. The captures showed two faults, both fixed: the TV picture that XD draws in the screen's top left corner stayed there and never reached the TV, and the Pokémon Storage backdrop stopped at the 4:3 edges. A rerun with the fixes gave the same exit codes and card results; 503 of 528 captures were unchanged, and those that differ are screens (TVs, monitors) and the storage backdrop |
+| setup-win / setup-lin | `scripts/setup.py` from fresh clones: Windows 11 (Clang 18.1.8, also in a folder with a space and accents) and a new Ubuntu 24.04 image (Clang 18.1.3), headless, `--deterministic` | MEM1 at retraces 3,000, 6,000 and 12,000, exit 0 | Identical MEM1 on both: `32856039…`, `d49daaff…`, `b0b87653…`. Windows took 9 min 42 s from an empty clone with other builds running, including the LLVM download |
 
 ### Windows on a real GPU (2026-12-21)
 
@@ -245,7 +246,7 @@ receive guest addresses and read or write guest memory through
 | OS threads, alarms, interrupts | Cooperative OS threads on host fibers with guest stacks (Windows fibers; elsewhere a callee-saved-register switch for x86-64 and arm64 in `fiber_switch.cpp`, because macOS arm64 has no working `makecontext` and Linux `swapcontext` makes a system call per switch); alarms and deferred interrupts are pumped from the frame loop (`os.cpp`, `core.cpp`) |
 | GSthread (MWCC asm context switch) | Host fibers with their own guest stacks |
 | DVD | Synchronous reads from the extracted disc with deferred callbacks (`dvd.cpp`) |
-| CARD | Slot A on a raw 251-block card image with the SDK's file system rules, so saves are byte-compatible with a real card (`card.cpp`). The `saves.hpp` slot and backup rules are not applied yet |
+| CARD | Slot A on a raw 251-block card image with the SDK's file system rules, so saves are byte-compatible with a real card (`card.cpp`). The launcher picks the slot's card and backs it up (`saves.hpp`): slot 1 is `native/MemoryCardA.USA.raw`, the others are under `native/slots`, and the last 10 changed versions of each are in `native/SaveBackups` |
 | PAD/SI | Aurora/SDL3 gamepads and keyboard (X=A, Z=B, Return=Start, arrows=stick); profiles persist in the user directory |
 | VI | 59.94 Hz retrace clock with pre/post-retrace and pad callbacks (`vi.cpp`) |
 | GX | Guest GX library runs unchanged; the host emulates the PI write-gather pipe, CP FIFO and GP front end (`gp.cpp`) and hands decoded commands to the renderer bridge (`port/render/xdrender.cpp`), which forwards them to Aurora (WebGPU: D3D12, Vulkan, Metal) |
@@ -352,8 +353,9 @@ A rule that matches nothing, or matches more than one unit, fails the build by
 name. The link checks every hook's host definition against the lowered
 signature, and every host declaration of a guest symbol against its definition. The port reads `native.ini` from the user directory
 (`build/user/native` in development), then applies command-line flags, and
-logs the effective values at start. In the launcher's dev build, a
-"Native" engine writes that file.
+logs the effective values at start. The launcher
+writes that file. An option the port doesn't know stops it with an error, so build
+the launcher and the port from the same commit.
 
 | Option | Flag / `native.ini` key | State |
 |---|---|---|
@@ -361,15 +363,23 @@ logs the effective values at start. In the launcher's dev build, a
 | Widescreen (default off) | `--widescreen` / `widescreen` | Preview, in the renderer bridge. Aurora stretches the content framebuffer to the window. Per draw, the bridge widens world perspective projections, keeping the vertical field of view. It keeps XD's mirrored sprite/text perspective and screen-space orthographic 2D at 4:3 in the centre, and keeps full-surface quads (fades, copy passes, backdrops) full-screen. A batch of quads that covers the screen between them counts too, if it is untextured or samples an EFB copy (the opening cinematic's blur, which used to show as a 4:3 box). Orthographic lines and single quads that run from one screen edge to the other (the striped menu backdrop, the title's line) also keep the full width. It maps partial viewports (menu portraits, the shadow pass and its backdrop) and their scissors and EFB copies through the same centre compression, aligned to whole framebuffer pixels, and `aurora.cmake` keeps resized copies from sampling outside their rectangle; without these, pale rectangles or a dark half-plane showed on the lab floor. The game's own view test (`GSboundIsInViewFast`, for models, shadows and particles) goes through the `view_corners` hook, so objects in the widened sides are no longer dropped. In a 4,700-retrace lab walk, 942 of 11,662 tests kept a box that the 4:3 test drops. The hooks on the two screen-space texture projections (`distortion_projection`, `screen_texture_projection`) have not run in a measured scene yet. Captured at 1280×720 on the title, name entry, battle, dialogue, fade and lab, and in the lab also at 860x540 and 1007x605. Off leaves projections and horizontal placement as the game set them. Independently of this option, off-screen passes taller than Aurora's 480 logical lines (512x512 shadow textures; retail's EFB has 528 lines) are squeezed to fit and copied back at full size, which keeps the empty border that stops shadows smearing across the ground. A 2D panel attached to the left or right edge (the save and continue screens' name and time panels, the main menu bar, the pause menu, the Pokémon info screen) continues to the real edge by repeating its edge column; other 2D is clipped to the 4:3 area. The battle health and Poké Ball windows move out to the screen edges, keeping their 4:3 margin: the `panel_sprite` hook on `winSpriteDraw` picks them by menu ID, and `panel_projection` on `spriteSetEnv` puts the shift in the projection their sprites and text are drawn with. Checked in a single and a double battle, including target selection and a Shadow Pokémon; link-battle windows are untested. Known gaps: the P★DA's casing, a 3D model, ends about 10 pixels short of the left edge at 16:9 (960x540); the battle command menu and dialogue stay in the 4:3 centre; rooms can show black where the game has no geometry, and the opening cinematic's light glow overlay stops short of the left edge |
 | Fullscreen, window size | `--fullscreen`, `--window WxH` | Passed to Aurora. The window size also sets the headless capture size |
 | MSAA, anisotropic filtering, internal resolution | `--msaa N`, `--anisotropy N`, `--internal-scale N` | Passed to Aurora. Effects not yet verified in captures |
+| Volume | `--volume N` / `volume` (0–100, default 100) | Gain on the output stream. Measured with SDL writing audio to a file: peaks 31480, 7870 and 0 at 100, 25 and 0 |
+| VSync | `--vsync on\|off` / `vsync` (default off) | The VI clock paces frames either way. Off presents through Mailbox on D3D12 and Vulkan, which does not tear. On was very slow on a software adapter with a virtual display (300 retraces in 80 s against 5 s) and has not been tried on a real one, so the launcher doesn't offer it |
 | Text speed | `--text-speed normal\|fast` / `text_speed` | Hook: `_msgMainSub`'s frame time ×3, as the recomp. Measured: every message frame scaled; the lab dialogue runs ahead of the normal-speed run |
 | Battle speed | `--battle-speed 1\|1.5\|2` / `battle_speed` | Hook: battle-flow waits (`_fightMainWaitFrameSub`) last ceil(frames / factor), as the recomp's waits. The recomp also scales battle animation; that part is not ported. Measured over the opening battle at ×2: 9 waits, 519 → 260 frames |
 | Rumble, fullscreen toggle | — | `PADControlAllMotors` reaches Aurora's gamepad rumble; Alt+Enter or F11 toggles fullscreen in a window. `--fullscreen` was measured on Windows: the window covered the 2560x1440 screen. Switching Options → Rumble Feature from Off to On makes the game start the motor (`GSinputMotorStart`). The port logs `rumble: first start on port 1` at that point (Windows, retrace 3,352) and forwards the command to Aurora's `PADControlAllMotors`. The opening battle never starts the motor. The hotkey and physical vibration have not been exercised, since the test session cannot focus the window and has no controller |
+| Reset (B+X+START) | — | Restarts the program, as a console returns to the title. In `--deterministic` runs it exits |
 | Skip intro movies, texture packs, Companion, cheats | — | Not started |
 | Game clock (default) and `--host-clock` | virtual clock | `OSGetTime` follows the VI retrace count, as a console's timebase follows its own progress. While the game runs without waiting, one due retrace is delivered and further ones are held until it waits (or every 4 retraces if it never does). A slow host then slows the game down instead of handing one game frame a long time step. XD steps movement and wall collision by the measured frame length. At 5 or more vsyncs per frame, its own wall test can push the player through the lab elevator door frame into the void (see the elevator row in Measured runs). `--host-clock` restores host time for comparison |
 | `--unthrottled`, `--deterministic` (tests only) | — | `--unthrottled` runs the VI as fast as the host allows (16,500 retraces in 48 s headless). `--deterministic` also stops host time reaching the guest. Retraces happen only when the game waits for one, or after a fixed number of pumps. OS time advances a fixed step per read, and the calendar starts at 2006-01-01. Runs with the same input then repeat, which makes rare bugs reproducible. `--virtual-clock` is accepted for old scripts and is now the default |
 | Shader compilation | wait | Draws wait for a pipeline that is still compiling. A first-time compile stalls that frame instead of drawing it with geometry missing. Aurora's on-disk pipeline cache, in the user directory, warms later runs. If `initial_pipeline_cache.db` sits next to `xd-native`, a new profile starts with that list and compiles it in the background (`scripts/port_shader_seed.py` collects one from earlier runs; it stays under `build/`). The virtual clock keeps a stall from becoming a long game frame. `--async-shaders` (`async_shaders = on`) skips those draws until their pipeline is ready (pop-in) |
 
 Each option keeps the acceptance scenarios in `docs/player-features.md`.
+
+**Paths in the build.** `__FILE__` strings land in guest static data. The guest compile
+maps the checkout's folder to `xd-recomp` in them, so a build in any folder, on any
+system, has the same guest memory layout. MEM1 hashes recorded before 2026-12-22 differ
+from later ones for this reason alone.
 
 **Calling convention on Windows.** PowerPC, System V x86-64 and AAPCS64 assign
 integer and floating-point arguments to separate registers. The decomp relies on
@@ -382,25 +392,30 @@ Windows x86-64, `xdlower` gives guest functions, calls to them and indirect call
 the System V convention (`x86_64_sysvcc`), and host code uses `XD_GUEST_ABI`
 (`__attribute__((sysv_abi))`, part of `XDG`).
 
-Windows builds currently cross-compile with Clang 18 from WSL against the MSVC
-STL and link with MSVC `link.exe` (`port_guest.py link --host-triple
-x86_64-pc-windows-msvc --msvc DIR --winsdk DIR`). The renderer DLL builds with
-`cl` and CMake, and Aurora fetches prebuilt Dawn and SDL3. Mac builds use Metal and Linux uses Vulkan through the
-chosen GX backend. Distribution keeps the Galeforce model: the player's own disc
-feeds a local build, and no game data or built binary is shipped.
+Windows builds run natively (`port_guest.py` with Windows Python, an LLVM 18
+release and the MSVC build tools, all found by `scripts/port_toolchain.py`) or
+cross-compile from WSL (`port_guest.py link --host-triple x86_64-pc-windows-msvc
+--msvc DIR --winsdk DIR`). Both use the MSVC STL and `link.exe`. The renderer DLL
+builds with `cl` and CMake, and Aurora fetches prebuilt Dawn and SDL3. Mac builds
+use Metal and Linux uses Vulkan through the chosen GX backend. Distribution keeps
+the Galeforce model: the player's own disc feeds a local build, and no game data or
+built binary is shipped.
 
 ## Commands
+
+The setup page runs these for players (`scripts/setup.py`).
 
 ```sh
 git submodule update --init --checkout lib/xd-decomp
 git -C lib/xd-decomp submodule update --init extern/musyx
 
 # Guest model. Needs Clang with the PowerPC target plus LLVM development
-# files; set XD_CLANG and XD_LLVM (an LLVM prefix with include/ and lib/).
+# files: setup.py's own copy in .cache is found by itself; otherwise set
+# XD_CLANG and XD_LLVM (an LLVM prefix with include/ and lib/).
 python3 scripts/port_guest.py selftest   # disc-free lowering checks
 python3 scripts/port_guest.py census     # build/port/guest/report.{md,json}
 python3 scripts/port_guest.py probe      # lowered archive parser over the disc
-python3 scripts/port_guest.py link       # build/port/guest/xd-native
+python3 scripts/port_guest.py link       # build/port/guest/xd-native (guest-win on Windows)
 # Mac: export XD_LLVM=$(brew --prefix llvm@18) XD_CLANG=$XD_LLVM/bin/clang
 # (on separate lines); scripts/package_native_mac.py wraps the launcher as an app.
 # Renderer bridge: CMake project in port/render (Aurora submodule), producing

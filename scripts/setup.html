@@ -4,79 +4,136 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Set up Pokémon XD</title>
 <style>
-  :root{color-scheme:light;font-family:system-ui,-apple-system,sans-serif;color:#252741;background:#eeeef4}
-  *{box-sizing:border-box}body{margin:0;padding:40px 20px}main{max-width:860px;margin:auto}
-  header{margin-bottom:28px}h1{font-size:34px;letter-spacing:-1px;margin:5px 0 12px}h2{font-size:20px;margin:0 0 12px}
-  p{line-height:1.6;margin:10px 0;color:#56596f}.eyebrow{font-size:12px;letter-spacing:2px;color:#5452aa;font-weight:700}
-  section{background:#fff;border:1px solid #d8d9e5;border-radius:16px;padding:26px;margin:16px 0;box-shadow:0 3px 12px #33335505}
-  .drop{display:block;padding:28px;border:2px dashed #aaa9ce;border-radius:12px;text-align:center;background:#f7f7fc;cursor:pointer}
-  .drop.drag{background:#e7e6fc;border-color:#5650bc}.drop strong{display:block;font-size:18px;margin-bottom:8px}
-  input[type=file]{display:block;margin:16px auto 0;max-width:100%}button{background:#5550a9;border:0;color:white;padding:12px 20px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer}
-  button.secondary{background:#edecf6;color:#393465}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
-  .small{font-size:13px}.status{display:flex;align-items:center;gap:10px;font-weight:650;margin:8px 0}
-  .dot{width:10px;height:10px;border-radius:50%;background:#8883b5;flex-shrink:0}.busy .dot{background:#5550a9;animation:pulse 1s infinite}.ready .dot{background:#26805a}
-  @keyframes pulse{50%{opacity:.25}}#error{color:#8b2c38;background:#fff0f2;padding:15px;border-radius:8px;white-space:pre-wrap}
-  #missing{padding-left:22px;line-height:1.8;color:#8b2c38}pre{background:#242438;color:#e4e3f4;border-radius:10px;padding:18px;max-height:320px;overflow:auto;font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-  progress{width:100%;height:12px;accent-color:#5550a9}.hidden{display:none!important}footer{font-size:13px;color:#66687b;padding:10px 4px}
+  /* The launcher's colours: indigo band, XD menu blue, pale silver surfaces. */
+  :root{color-scheme:light;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1b1f33;background:#edeff4;
+    --band:#23255a;--raised:#3c3f96;--sky:#8bd5ef;--indigo:#3a3d99;--muted:#5c6378;--line:#cfd4e0;--wash:#eaecf7;--bad:#b4231a;--good:#2f7d57}
+  *{box-sizing:border-box}body{margin:0}
+  header{background:var(--band);color:#f0f2fc;padding:18px 20px}
+  .in{max-width:720px;margin:auto;display:flex;align-items:center;gap:16px}
+  .mark{width:46px;height:46px;border-radius:11px;background:var(--raised);display:grid;place-items:center;font-weight:600;flex-shrink:0}
+  h1{font-size:21px;font-weight:600;margin:0}header p{margin:0;color:#b2b8dc;font-size:14px}
+  main{max-width:720px;margin:24px auto 48px;padding:0 20px}
+  .card{background:#fff;border:1px solid #e4e7ee;border-radius:12px;padding:28px}
+  h2{font-size:20px;font-weight:600;margin:0 0 6px}p{margin:0 0 16px;color:var(--muted)}
+  .drop{display:block;padding:36px 24px;border:2px dashed var(--line);border-radius:12px;text-align:center;background:#f7f8fc;cursor:pointer}
+  .drop:hover,.drop.drag{background:var(--wash);border-color:var(--indigo)}
+  .drop:focus-within{outline:3px solid var(--sky)}
+  .drop strong{display:block;font-size:18px;font-weight:600}.drop span{font-size:14px;color:var(--muted)}
+  .drop input{position:absolute;opacity:0;width:1px;height:1px}
+  button{font:inherit;font-weight:600;border:1px solid var(--line);background:#fff;color:inherit;border-radius:8px;padding:10px 18px;cursor:pointer}
+  button:hover{background:#f4f5fa}button.main{background:var(--indigo);border-color:var(--indigo);color:#fff}button.main:hover{background:#4c50b2}
+  button:focus-visible,summary:focus-visible{outline:3px solid var(--sky)}button:disabled{opacity:.5;cursor:default}
+  .row{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+  ol{list-style:none;margin:20px 0;padding:0}ol li{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:7px 0;color:var(--muted)}
+  ol i{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font:600 13px/1 system-ui}
+  ol .now{color:#1b1f33;font-weight:600}ol .now i{background:var(--indigo);border-color:var(--indigo);color:#fff}
+  ol .done{color:#1b1f33}ol .done i{background:var(--good);border-color:var(--good);color:#fff}
+  ol .bad i{background:var(--bad);border-color:var(--bad);color:#fff}
+  ol em{font-style:normal;font-weight:400;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+  progress{width:100%;height:8px;accent-color:var(--indigo);display:block}
+  .note{border-radius:8px;padding:12px 16px;margin:0 0 16px;white-space:pre-wrap}
+  #error{color:var(--bad);background:#fdedeb}.warn{background:#fff6df;color:#5b4300}
+  .needs{padding:0;margin:0;list-style:none}.needs li{border-top:1px solid #e4e7ee;padding:16px 0}
+  .needs p{color:inherit;margin:0 0 10px}code{display:block;font:13px/1.5 ui-monospace,Consolas,monospace;background:#f4f5fa;border-radius:8px;padding:10px 12px;margin-bottom:10px;overflow-wrap:anywhere}
+  details{margin-top:24px}summary{cursor:pointer;color:var(--muted);font-size:14px}
+  pre{background:#1f2138;color:#dfe2f3;border-radius:8px;padding:14px;max-height:300px;overflow:auto;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0}
+  .small{font-size:14px}[hidden]{display:none!important}
 </style>
-<main>
-  <header><div class="eyebrow">POKÉMON XD · EXPERIMENTAL ALPHA</div><h1>Set up Pokémon XD</h1>
-  <p>Choose your USA disc image, let this computer prepare the game, then open settings and play. Your disc stays here. Nothing is uploaded to a website.</p></header>
-  <section>
-    <h2>1. Check this computer</h2>
-    <p id="requirements">Checking…</p><ul id="missing"></ul>
-    <p class="small">You need a Git clone, Python 3.11 or newer, Git, a C/C++23 compiler, and pkg-config. Setup installs CMake and Ninja in this project and fetches its pinned dependencies. It won’t install system packages or ask for administrator access.</p>
+<header><div class="in"><div class="mark" aria-hidden="true">XD</div><div><h1>Set up Pokémon XD</h1><p id="version"></p></div></div></header>
+<main><div class="card">
+  <div id="warnings"></div>
+  <p id="error" class="note" role="alert" hidden></p>
+
+  <section id="needs" hidden>
+    <h2>First, install what’s missing</h2>
+    <p>This page checks again by itself once it’s done.</p>
+    <ul class="needs" id="missing"></ul>
   </section>
-  <section id="discSection">
-    <h2>2. Choose your game</h2>
-    <p id="existing" class="hidden">A verified USA extraction is already here. You can continue without importing the disc again.</p>
-    <div id="discPicker"><label class="drop" id="drop"><strong>Choose a disc image or drop it here</strong>
-      ISO, RVZ, or GCM · Retail USA GXXE01 only
-      <input id="disc" type="file" accept=".iso,.rvz,.gcm" aria-label="Choose your USA disc image"></label>
-      <p class="small">The browser copies the selected file into this checkout’s private iso folder. It may take a minute. A valid file extension doesn’t prove the game is supported; setup verifies the original executable after extraction.</p>
-    </div>
-    <p id="selected" aria-live="polite"></p><progress id="upload" class="hidden" max="100" value="0" aria-label="Disc copy progress"></progress>
+
+  <section id="choose" hidden>
+    <h2>Choose your disc image</h2>
+    <p>Setup builds the game from your own copy, on this computer. Nothing is uploaded.</p>
+    <label class="drop" id="drop"><strong>Drop your disc image here, or click to choose it</strong>
+      <span>USA version (GXXE01), as .iso, .rvz or .gcm</span>
+      <input id="disc" type="file" accept=".iso,.rvz,.gcm"></label>
   </section>
-  <section>
-    <h2>3. Prepare the game</h2>
-    <p>The first build can take a while and needs several gigabytes of free space. Keep the setup terminal open. If a step fails, the log stays here and completed build work can be reused.</p>
-    <p class="small">Prepare game downloads the build dependencies and verified extraction tool, then builds locally from your disc. Existing saves and profiles are kept.</p>
-    <div class="actions"><button id="start" disabled>Prepare game</button><button id="stop" class="secondary" disabled>Stop build</button><button id="launch" class="secondary" disabled>Open settings</button></div>
-    <div id="status" class="status" role="status"><span class="dot"></span><span id="phase">Welcome</span></div>
-    <p id="error" class="hidden" role="alert"></p>
-    <details id="details"><summary>Build details</summary><pre id="log" aria-label="Setup output">Waiting to start.</pre></details>
-    <p class="small">Settings lets you configure controls, graphics, texture packs, and optional enhancements. Save &amp; play launches the game. A successful build is not a full gameplay test.</p>
+
+  <section id="ready" hidden>
+    <h2>Ready to build</h2>
+    <p id="readyText"></p>
+    <div class="row"><button class="main" id="start">Start setup</button></div>
   </section>
-  <footer>This assistant is served from your computer’s loopback address. Logs stay in build/setup/setup.log. No game downloads are provided.</footer>
-</main>
+
+  <section id="working" hidden>
+    <h2 id="phase" role="status"></h2>
+    <p id="workingText"></p>
+    <progress id="bar" max="1" aria-label="Progress of this step"></progress>
+    <ol id="steps"></ol>
+    <div class="row"><button id="stop">Stop</button></div>
+  </section>
+
+  <section id="finished" hidden>
+    <h2>Pokémon XD is ready</h2>
+    <p>Open the launcher to pick your options and play. You can close this page and the setup window.</p>
+    <div class="row"><button class="main" id="launch">Open the launcher</button><button id="shortcut"></button><button id="again">Update</button></div>
+    <p class="small" style="margin:14px 0 0">After <code style="all:unset;font-family:monospace">git pull</code>, select Update to rebuild what changed.</p>
+    <p class="small" id="did" role="status" style="margin:14px 0 0"></p>
+  </section>
+
+  <details id="details"><summary>Details</summary><pre id="log" tabindex="0" aria-label="Setup output"></pre></details>
+</div></main>
 <script>
-  const el=id=>document.getElementById(id);let state=null,copying=false,posting=false;
-  function error(message){el('error').textContent=message;el('error').classList.toggle('hidden',!message)}
-  async function request(route){const response=await fetch(route,{method:'POST'});const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data}
-  function render(){if(!state)return;const busy=state.busy||copying||posting;
-    el('requirements').textContent=state.missing.length?'A few things need attention before setup can start.':'The basic tools are available. Setup will also compile a small check before building the game.';
-    el('missing').replaceChildren(...state.missing.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
-    el('existing').classList.toggle('hidden',!state.extracted);el('discPicker').classList.toggle('hidden',state.extracted);
-    if(!copying)el('selected').textContent=state.disc?'Selected: '+state.disc:'';
-    el('disc').disabled=busy;el('start').disabled=busy||state.missing.length>0||(!state.extracted&&!state.disc);
-    el('start').textContent=state.prepared?'Check / rebuild setup':state.error?'Retry setup':'Prepare game';
-    el('stop').disabled=!state.busy||copying;el('launch').disabled=busy||!state.prepared;
-    el('phase').textContent=copying?'Copying your disc…':state.phase;el('status').className='status '+(busy?'busy':state.prepared?'ready':'');
-    const log=el('log');const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<60;log.textContent=state.lines.join('\n')||'Waiting to start.';if(bottom)log.scrollTop=log.scrollHeight;
-    if(state.error){error(state.error);el('details').open=true}
+  const el=id=>document.getElementById(id);let state=null,copying=null,posting=false,shown='',lost=false;
+  const problem=text=>{el('error').textContent=text||'';el('error').hidden=!text};
+  async function post(route){const r=await fetch(route,{method:'POST'});const d=await r.json();if(!r.ok)throw Error(d.error||'That didn’t work.')}
+  function node(tag,text,name){const n=document.createElement(tag);if(text)n.textContent=text;if(name)n.className=name;return n}
+  async function act(route,after){if(posting)return;posting=true;shown='';problem('');try{await post(route);if(after)after()}catch(e){shown=e.message}finally{posting=false;await refresh()}}
+  function needs(list){
+    // Rebuilt only when it changes, so a click or selection isn't lost.
+    const key=JSON.stringify(list);if(el('missing').dataset.key===key)return;el('missing').dataset.key=key;
+    el('missing').replaceChildren(...list.map(item=>{const li=node('li');li.append(node('p',item.text));
+      if(item.install){const b=node('button','Install','main');b.onclick=()=>act('install-'+item.install);li.append(b)}
+      else if(item.command){const b=node('button','Copy command');b.onclick=async()=>{try{await navigator.clipboard.writeText(item.command);b.textContent='Copied'}catch(e){b.textContent='Select the text to copy it'}};li.append(node('code',item.command),b)}
+      return li}));
   }
-  async function refresh(){try{const response=await fetch('state');if(!response.ok)throw Error('Connection failed');state=await response.json();render()}catch(e){error('The setup assistant is not reachable. Keep its terminal open, or reopen Setup to reconnect.')}}
-  async function upload(file){if(!file||copying||posting||state?.busy)return;if(!/\.(iso|rvz|gcm)$/i.test(file.name)){error('Choose an ISO, RVZ, or GCM file. Extract ZIP archives first.');return}
-    copying=true;error('');el('upload').value=0;el('upload').classList.remove('hidden');render();
-    const xhr=new XMLHttpRequest();xhr.open('POST','disc');xhr.setRequestHeader('X-Disc-Name',encodeURIComponent(file.name));
-    xhr.upload.onprogress=event=>{if(event.lengthComputable){el('upload').value=100*event.loaded/event.total;el('selected').textContent='Copying '+file.name+' · '+Math.round(100*event.loaded/event.total)+'%'}};
-    const finish=()=>{copying=false;el('upload').classList.add('hidden');refresh()};
-    xhr.onload=()=>{finish();if(xhr.status!==200){try{error(JSON.parse(xhr.responseText).error)}catch(e){error('Disc copy failed. Choose the file again.')}}};
-    xhr.onerror=()=>{finish();error('Disc copy was interrupted. Reopen setup if needed, then choose the file again.')};xhr.send(file);
+  function render(){
+    if(!state)return;const busy=state.busy||copying!==null,missing=state.missing.length>0;
+    const finished=!busy&&!missing&&state.prepared&&!state.error,needDisc=!state.extracted&&!state.disc;
+    el('version').textContent=state.older?'The older recompiled version':'Gale of Darkness, native port';
+    el('warnings').replaceChildren(...state.warnings.map(w=>node('p',w,'note warn')));
+    el('needs').hidden=busy||!missing;needs(state.missing);
+    el('choose').hidden=busy||missing||finished||!needDisc;
+    el('ready').hidden=busy||missing||finished||needDisc;
+    el('readyText').textContent=(state.extracted?'Your disc is already extracted and checked. ':'Your disc: '+state.disc+'. ')+(state.error?'Finished work is kept, so starting again continues from there.':'The first build downloads about 1 GB of tools and can take a while.');
+    el('start').textContent=state.error?'Try again':'Start setup';
+    el('working').hidden=!busy;el('finished').hidden=!finished;
+    el('shortcut').hidden=state.older;el('shortcut').textContent=state.platform==='linux'?'Add to applications menu':'Add a desktop shortcut';
+    if(copying!==null){el('phase').textContent='Copying your disc';el('workingText').textContent='Your original file stays as it is.';el('bar').value=copying;el('steps').hidden=true;el('stop').hidden=true}
+    else if(busy){
+      el('phase').textContent=state.phase;el('workingText').textContent='Keep the setup window open. You can use your computer meanwhile.';el('stop').hidden=false;
+      if(state.progress===null)el('bar').removeAttribute('value');else el('bar').value=state.progress;
+      el('steps').hidden=!state.step;el('steps').replaceChildren(...state.steps.map((name,i)=>{const at=i+1,li=node('li','',at<state.step?'done':at===state.step?'now':'');
+        li.append(node('i',at<state.step?'✓':String(at)),node('span',name),node('em',at===state.step&&state.progress!==null?Math.round(state.progress*100)+'%':''));return li}))}
+    const log=el('log'),end=log.scrollHeight-log.scrollTop-log.clientHeight<60;log.textContent=state.lines.join('\n').trim()||'Nothing yet.';if(end)log.scrollTop=log.scrollHeight;
+    problem(busy?'':shown||state.error);if(state.error&&!el('details').dataset.opened){el('details').open=true;el('details').dataset.opened='1'}
+    if(busy)delete el('details').dataset.opened;
   }
-  el('disc').onchange=()=>upload(el('disc').files[0]);
-  const drop=el('drop');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');upload(e.dataTransfer.files[0])};
-  for(const action of ['start','stop','launch'])el(action).onclick=async()=>{posting=true;error('');render();try{await request(action);if(action==='start')el('details').open=true;if(action==='launch')el('phase').textContent='Opening settings…'}catch(e){error(e.message)}finally{posting=false;await refresh()}};
-  refresh();setInterval(refresh,1500);
+  async function refresh(){try{const r=await fetch('state');if(!r.ok)throw 0;state=await r.json();if(lost){lost=false;shown=''}render()}
+    catch(e){lost=true;shown='Setup isn’t running. Open the Setup file again; it opens a new page.';problem(shown)}}
+  function upload(file){
+    if(!file||copying!==null||posting||state?.busy)return;
+    if(!/\.(iso|rvz|gcm)$/i.test(file.name)){shown='Choose an .iso, .rvz or .gcm file. If your copy is in a ZIP, extract it first.';render();return}
+    copying=0;shown='';render();const x=new XMLHttpRequest();x.open('POST','disc');x.setRequestHeader('X-Disc-Name',encodeURIComponent(file.name));
+    x.upload.onprogress=e=>{if(e.lengthComputable){copying=e.loaded/e.total;render()}};
+    x.onload=()=>{copying=null;if(x.status===200)act('start');else{try{shown=JSON.parse(x.responseText).error}catch(e){shown='The disc copy failed. Choose the file again.'}refresh()}};
+    x.onerror=()=>{copying=null;shown='The disc copy was interrupted. Choose the file again.';refresh()};x.send(file);
+  }
+  el('disc').onchange=()=>{upload(el('disc').files[0]);el('disc').value=''};
+  const drop=el('drop');addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});addEventListener('dragleave',()=>drop.classList.remove('drag'));
+  addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');if(!el('choose').hidden)upload(e.dataTransfer.files[0])});
+  el('start').onclick=el('again').onclick=()=>{shown='';act('start')};el('stop').onclick=()=>act('stop');
+  el('launch').onclick=()=>act('launch',()=>el('did').textContent='Opening the launcher…');
+  el('shortcut').onclick=()=>act('shortcut',()=>el('did').textContent=state.platform==='linux'?'Added to your applications menu.':'Shortcut added to your desktop.');
+  refresh();setInterval(refresh,1200);
 </script>
 </html>

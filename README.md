@@ -25,38 +25,39 @@ playthroughs on Windows and Mac are still unverified, and controllers have had l
 testing. Measured runs and known gaps are in
 [the native port guide](docs/native-port.md).
 
-Play options, all off by default except where the launcher's Mac package turns
-them on: widescreen, 60 FPS, higher resolution, anti-aliasing, fast text and battle
-speed. Cheats, the Companion, texture packs and save slots exist only in the
-older version for now. Each version keeps its own memory card.
+The launcher offers widescreen, 60 FPS, higher resolution, anti-aliasing, texture
+filtering, fast text, battle speed, volume, controller setup, and save slots with
+automatic backups. Cheats, the Companion and texture packs exist only in the older
+version for now. Each version keeps its own memory card.
 
-## Build the native port
+## Set up and play
 
-There is no one-step setup for the native port yet. You need Python 3.11 or
-newer, CMake, Ninja, Clang/LLVM 18 with the PowerPC target, and the disc extracted
-to `extracted/GXXE01`.
+You need your own USA disc image (`.rvz`, `.iso` or `.gcm`), about 14 GB of free
+space while it builds, and an internet connection.
 
-```sh
-git clone https://github.com/DonovanMontoya/xd-recomp.git
-cd xd-recomp
-git submodule update --init lib/aurora
-git submodule update --init --checkout lib/xd-decomp
-git -C lib/xd-decomp submodule update --init extern/musyx
+1. Get the project with Git. The source ZIP doesn't work, because setup fetches the
+   pinned sources through Git.
 
-export XD_CLANG=/path/to/clang XD_LLVM=/path/to/llvm-18
-python3 scripts/port_guest.py link       # build/port/guest/xd-native
+   ```sh
+   git clone https://github.com/DonovanMontoya/xd-recomp.git
+   ```
 
-cmake -S port/render -B build/port/render -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/port/render --target xdrender
-cp build/port/render/libxdrender.* build/port/guest/
+2. Open the setup file for your computer:
+   - **Windows:** double-click `Setup Windows.cmd`
+   - **Mac:** double-click `Setup Mac.command`
+   - **Linux:** run `sh 'Setup Linux.sh'`
 
-build/port/guest/xd-native --widescreen --fps60
-```
+3. In the page that opens, choose your disc image. Setup starts by itself. If your
+   computer is missing a compiler or Git, the page says so first, with an install
+   button or a command to copy.
 
-Windows game builds are cross-compiled from WSL. That, the Mac app package, all
-options and the debugging tools are covered in
-[the native port guide](docs/native-port.md). The launcher picks the native port
-by default when it finds a build.
+4. When it finishes, select **Open the launcher**, then **Play**.
+
+After that, open the launcher directly; the page can add a shortcut to it. To
+update, run `git pull` and open setup again: it rebuilds only what changed.
+[First-time setup](docs/getting-started.md) has the details, a terminal-only
+version and help with errors. [The native port guide](docs/native-port.md) covers
+manual builds, command-line options and debugging.
 
 # The older recompiled version
 
@@ -75,8 +76,7 @@ No release has been published yet; `./xd release` builds the app locally.
 
 ## Build from source
 
-The setup assistant works on **64-bit macOS and Linux**. Native Windows game
-setup is not available yet. You need your USA XD disc image (`.rvz`, `.iso`, or
+The older version can be set up on **64-bit macOS and Linux** only. You need your USA XD disc image (`.rvz`, `.iso`, or
 `.gcm`), an internet connection for tools/dependencies, and several gigabytes of
 free space. Extract ZIP/7z archives before choosing the disc.
 
@@ -95,16 +95,14 @@ for the prerequisite details and help with missing tools.
    Use a Git clone rather than the source ZIP so setup can fetch the pinned
    dependencies.
 
-2. Open **Setup Mac.command** on Mac, or run `sh 'Setup Linux.sh'` on Linux.
-   `./xd setup` opens the same assistant. Keep its Terminal window open.
+2. Run `./xd setup --older`. Keep its Terminal window open.
 
-3. In the browser page, choose or drop your disc image, then select
-   **Prepare game**. Setup verifies the USA executable, downloads a pinned
+3. In the browser page, choose or drop your disc image. Setup verifies the USA executable, downloads a pinned
    extraction tool and local build tools, fetches dependencies, and builds the
    game on your computer. The page shows progress and build errors. Your disc
    stays on this computer.
 
-4. Select **Open settings**, configure your controller if needed, then choose
+4. Select **Open the launcher**, configure your controller if needed, then choose
    **Play**. Settings save as you change them. Start with the original defaults;
    try previews individually after the game works.
 

@@ -73,8 +73,9 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   success is not a hosted run result. No game boot is performed by this suite.
 - `scripts/Install Mac.command` updates an existing extraction/module build;
   it rebuilds runtime/settings and packages the private app. Root
-  `Setup Mac.command`, `Setup Linux.sh`, and `./xd setup` open the local browser
-  assistant in `scripts/setup.py`. It imports/validates a disc, downloads pinned
+  `Setup Windows.cmd`, `Setup Mac.command`, `Setup Linux.sh` and `./xd setup` open
+  the local setup page in `scripts/setup.py`, which builds the native port;
+  `./xd setup --older` builds the recompilation. It imports/validates a disc, downloads pinned
   hashed dtk/build tools, checks the compiler, fetches pinned dependencies, and
   builds locally. See `docs/getting-started.md`; no bundled dtk is required.
   Current Mac build, launcher/input, text, Metal and gameplay remain unverified.
@@ -126,6 +127,11 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   Play options are host-side (`port/src/host/options.cpp`; `native.ini` in the user
   directory, default `build/user/native`). Never change guest source for an option.
   Test runs use a copy of the card (`--card-a`) and their own `--user` directory.
+- `scripts/setup.py` (`NativeSetup`) is the player's path and must keep working from a
+  fresh clone on Windows, Mac and Linux. `scripts/port_toolchain.py` finds or installs
+  LLVM 18 and MSVC for it and for `port_guest.py`. The launcher shows a control for the
+  native port only if the port honours it; the port rejects `native.ini` keys it does
+  not know, so add an option to both together.
 - Guest time follows VI retraces by default (virtual clock, busy-retrace hold in
   `port/src/host/vi.cpp`). Keep it that way: with host time, host stalls become
   long game frames, and XD's own wall test then lets the player tunnel through

@@ -249,8 +249,10 @@ def main():
     extract = sub.add_parser("extract", help="Extract and verify a local retail USA disc")
     extract.add_argument("--disc", type=Path, required=True)
     extract.add_argument("--dtk", default=os.environ.get("DTK", "dtk"))
-    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app", "release", "setup"):
+    for command in ("translator", "translate", "module", "runtime", "build", "verify", "probe", "app", "release"):
         sub.add_parser(command)
+    setup = sub.add_parser("setup", help="Open the setup page for the native port")
+    setup.add_argument("--older", action="store_true", help="set up the older recompiled version instead")
     for command in ("run", "smoke", "settings"):
         launch = sub.add_parser(command)
         launch.add_argument("--graphics", default=None)
@@ -264,7 +266,7 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.command == "setup":
-        run(sys.executable, ROOT / "scripts/setup.py")
+        run(sys.executable, ROOT / "scripts/setup.py", *(["--older"] if args.older else []))
     elif args.command == "extract":
         if GAME.exists():
             verify_game()

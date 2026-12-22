@@ -26,12 +26,13 @@ class SetupTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         (self.root / '.git').mkdir()
-        self.app = setup.Setup(self.root)
+        self.app = setup.OlderSetup(self.root)
 
     def test_assets_and_platform_rejection(self):
         self.assertEqual(setup.dtk_asset('darwin', 'arm64'), 'dtk-macos-arm64')
         self.assertEqual(setup.dtk_asset('linux', 'AMD64'), 'dtk-linux-x86_64')
-        for system, arch in [('win32', 'AMD64'), ('linux', 'i686')]:
+        self.assertEqual(setup.dtk_asset('win32', 'AMD64'), 'dtk-windows-x86_64.exe')
+        for system, arch in [('win32', 'ARM64'), ('linux', 'i686'), ('freebsd14', 'amd64')]:
             with self.assertRaises(RuntimeError):
                 setup.dtk_asset(system, arch)
 
@@ -126,7 +127,7 @@ class SetupTests(unittest.TestCase):
     def test_fresh_flow_and_reuse(self):
         calls = self.pipeline(fresh=True)
         self.assertTrue(any('extract' in call for call in calls))
-        self.assertEqual(self.app.phase, 'Ready to open settings')
+        self.assertEqual(self.app.phase, 'Ready to play')
         calls = self.pipeline()
         self.assertFalse(any('extract' in call for call in calls))
 
@@ -156,9 +157,8 @@ class SetupTests(unittest.TestCase):
         (self.root / 'extracted/GXXE01').mkdir(parents=True)
         with patch.object(setup, 'dtk_asset', return_value='dtk-linux-x86_64'), \
              patch.object(setup.shutil, 'which', return_value='/tool'):
-            self.assertTrue(any('left unchanged' in m for m in self.app.prerequisites()))
+            self.assertTrue(any('left unchanged' in m['text'] for m in self.app.prerequisites()))
 
-    @unittest.skipUnless(os.name == 'posix', 'Build process groups are a macOS/Linux path')
     def test_stop_terminates_and_reaps_active_child(self):
         errors = []
         def run():
@@ -183,6 +183,80 @@ class SetupTests(unittest.TestCase):
             if process and process.poll() is None:
                 process.kill()
             thread.join(5)
+
+    def native(self, fail=None):
+        """Runs the native setup with commands that only create the files they would build."""
+        app = setup.NativeSetup(self.root)
+        calls = []
+
+        def command(*args, env=None):
+            parts = tuple(map(str, args))
+            calls.append(parts)
+            if fail and fail in parts:
+                raise RuntimeError('synthetic failure')
+            for word, made in (('link', app.game), ('xdrender', app.bridge_build / app.bridge), ('galeforce', app.launcher)):
+                if word in parts:
+                    made.parent.mkdir(parents=True, exist_ok=True)
+                    made.write_bytes(b'built')
+            if any(p.endswith('package_native_mac.py') for p in parts):
+                app.app.mkdir(parents=True, exist_ok=True)
+        for name in ('port/hooks.txt', 'port/src/a.cpp', 'scripts/port_guest.py'):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_text('source')
+        app.busy = True
+        with patch.object(setup, 'verify_game'), patch.object(app, 'command', side_effect=command), \
+             patch.object(app, 'compiler'), \
+             patch.object(setup.port_toolchain, 'windows', return_value=(None, None, None)), \
+             patch.object(setup.port_toolchain, 'windows_environment', return_value={'Path': 'x'}):
+            app.work()
+        self.assertFalse(app.busy)
+        return app, calls
+
+    def test_native_flow_reuses_an_unchanged_game(self):
+        app, calls = self.native()
+        self.assertEqual((app.error, app.phase), ('', 'Ready to play'))
+        self.assertTrue(any('link' in call for call in calls))
+        self.assertEqual((app.port / app.bridge).read_bytes(), b'built')
+        app, calls = self.native()
+        self.assertFalse(any('link' in call for call in calls))
+        (self.root / 'port/src/a.cpp').write_text('changed')
+        app, calls = self.native()
+        self.assertTrue(any('link' in call for call in calls))
+
+    def test_native_failed_link_is_retried(self):
+        self.native()
+        (self.root / 'port/src/a.cpp').write_text('changed')
+        app, _ = self.native(fail='link')
+        self.assertIn('synthetic failure', app.error)
+        (self.root / 'port/src/a.cpp').write_text('source')
+        _, calls = self.native()
+        self.assertTrue(any('link' in call for call in calls))
+
+    def test_native_removes_only_its_own_disc_copy(self):
+        self.app.receive_disc(io.BytesIO(b'one'), 3, 'disc.rvz')
+        copy = self.app.disc
+        app, _ = self.native()
+        self.assertFalse(copy.exists())
+        self.assertIsNone(app.disc)
+        mine = self.root / 'mine.rvz'
+        mine.write_bytes(b'original')
+        app.disc = mine
+        app.drop_imported_disc()
+        self.assertTrue(mine.exists())
+
+    def test_missing_items_carry_their_command(self):
+        item = setup.need('Missing', ('winget', 'install', 'a b'), 'git')
+        self.assertEqual(item, {'text': 'Missing', 'command': 'winget install "a b"', 'install': 'git'})
+
+    def test_antivirus_block_is_explained(self):
+        with self.assertRaisesRegex(RuntimeError, 'antivirus'):
+            self.app.command(sys.executable, '-c', 'print("OSError: [WinError 225] blocked"); raise SystemExit(1)')
+
+    def test_unknown_installer_is_refused(self):
+        with self.assertRaises(ValueError):
+            setup.NativeSetup(self.root).install('anything')
 
     def test_loopback_token_and_origin_checks(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), setup.handler(self.app, 'test-token'))

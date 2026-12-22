@@ -4,3 +4,5 @@ scripts/*.command text eol=lf
 xd text eol=lf
 # Decomp patches must apply to LF trees on every platform.
 port/patches/** -text
+# cmd.exe needs CRLF, whatever the checkout settings.
+*.cmd text eol=crlf
