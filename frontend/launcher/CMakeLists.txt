@@ -8,6 +8,9 @@
 # archives of those commits and checked against these SHA-256 hashes.
 cmake_minimum_required(VERSION 3.24)
 project(galeforce_native LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX)  # mac_focus.mm; before any target
+endif()
 
 set(xd_frontend "${CMAKE_CURRENT_LIST_DIR}/..")
 set(xd_root "${xd_frontend}/..")
@@ -61,6 +64,10 @@ set_target_properties(galeforce PROPERTIES OUTPUT_NAME "Galeforce")
 target_compile_definitions(galeforce PRIVATE XD_NATIVE_ONLY=1)
 target_include_directories(galeforce PRIVATE "${xd_frontend}")
 target_link_libraries(galeforce PRIVATE xd_imgui SDL3::SDL3-static)
+if(APPLE)
+  target_sources(galeforce PRIVATE "${CMAKE_CURRENT_LIST_DIR}/mac_focus.mm")
+  target_link_libraries(galeforce PRIVATE "-framework AppKit")
+endif()
 if(MSVC)
   # A GUI program that keeps the standard main().
   target_link_options(galeforce PRIVATE /ENTRY:mainCRTStartup)

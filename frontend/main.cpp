@@ -31,6 +31,9 @@ extern char** environ;
 #endif
 namespace fs=std::filesystem;
 struct Paths {fs::path runner,game,module,user,resources,disc,screenshot,control,recovery,native;int screenshot_scale=1, screenshot_page=0, width=1000, height=760;bool pointer_test=false;};
+#if defined(__APPLE__) && defined(XD_NATIVE_ONLY)
+bool xd_mac_hand_focus(int pid);  // launcher/mac_focus.mm
+#endif
 static void open_folder(const fs::path& p) {
   fs::create_directories(p);
 #ifdef _WIN32
@@ -379,6 +382,9 @@ int main(int argc,char** argv) try {
   };
   // Card backups and recovery snapshots belong to the recomp; the native port keeps its own card.
   bool launched_native=false;
+#if defined(__APPLE__) && defined(XD_NATIVE_ONLY)
+  bool focus_game=false;  // hand the keyboard to the game when its window opens
+#endif
   auto launch=[&] {
     active_slot=settings.option("SaveSlot");
     if(native()){child=play_native(p,settings);launched_native=true;}
@@ -388,6 +394,9 @@ int main(int argc,char** argv) try {
     else{launched_native=false;prepare_controls();child=play(p,settings);}
 #endif
     last_backup=last_recovery=SDL_GetTicks();
+#if defined(__APPLE__) && defined(XD_NATIVE_ONLY)
+    focus_game=true;
+#endif
   };
   auto use_custom_controls=[&] {
     settings.auto_controls=false;xd::Ini own(p.user/"xd-settings.ini");own.set("Launcher","Controls","Custom");own.save();
@@ -445,6 +454,9 @@ int main(int argc,char** argv) try {
     if(bool success=false;child && xd::child_ended(child,success)) {
       if(!launched_native && settings.option("BackupMinutes")>0)try{xd::backup_card(p.user,active_slot);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
       child={};status=success?"Game closed. Ready to play again.":"The game stopped unexpectedly. Open the log folder for details.";}
+#if defined(__APPLE__) && defined(XD_NATIVE_ONLY)
+    if(focus_game && (!child || SDL_GetTicks()-last_backup>15000 || xd_mac_hand_focus(child)))focus_game=false;
+#endif
     if(child && !launched_native)try {
       auto now=SDL_GetTicks();auto interval=settings.option("BackupMinutes");
       if(interval>0 && now-last_backup>=static_cast<Uint64>(interval)*60000){xd::backup_card(p.user,active_slot,true);last_backup=now;}

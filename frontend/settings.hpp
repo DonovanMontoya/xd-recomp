@@ -233,6 +233,10 @@ inline std::string native_ini(const Settings& s,const fs::path& disc,const fs::p
   out+="fps60 = "+on(s.framerate==1)+"\n";
   out+="widescreen = "+on(s.widescreen)+"\n";
   out+="fullscreen = "+on(s.fullscreen)+"\n";
+#ifdef __APPLE__
+  // Widescreen follows the window's shape, and the port's default window is 4:3.
+  if(s.widescreen)out+="window = 1280x720\n";
+#endif
   int msaa=s.msaa;if(msaa<1 || msaa>8 || (msaa&(msaa-1)))msaa=1;
   out+="msaa = "+std::to_string(msaa)+"\n";
   // The recomp's Dolphin levels 0-4 are 1x-16x; "game default" (-1) keeps the port's own default.

@@ -129,7 +129,8 @@ class Emitter:
 
 def demangle_itanium(names: list[str], cxxfilt: str) -> dict[str, str]:
     raw = [n[len(PREFIX):] for n in names]
-    out = subprocess.run([cxxfilt], input="\n".join(raw), capture_output=True, text=True, check=True).stdout
+    # -n: keep the leading underscore of _Z names (macOS strips one by default).
+    out = subprocess.run([cxxfilt, "-n"], input="\n".join(raw), capture_output=True, text=True, check=True).stdout
     return {n: d for n, r, d in zip(names, raw, out.splitlines()) if d != r}
 
 

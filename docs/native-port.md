@@ -14,8 +14,9 @@ executable (`xd-native`) on Linux x86-64 and Windows x86-64, boots, renders
 through Aurora, and plays the opening through the first battle to the lab in
 measured runs (below). A save in the lab and a reload into it from a new process
 were measured on Windows. In deterministic mode, Linux and Windows produce
-byte-identical MEM1 through the lab. The Mac build, a full playthrough and parity with the
-recomp have not been measured. Nothing here claims more than the runs
+byte-identical MEM1 through the lab. Since 2026-12-21 it also builds and plays to the lab
+on Apple Silicon (Mac section below). A full playthrough and parity with the recomp have
+not been measured. Nothing here claims more than the runs
 recorded.
 
 ## Architecture: the guest model
@@ -113,6 +114,27 @@ entry, the opening cinematic, the opening battle and the lab.
 | play3 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From the P★DA save to Gateon Port; the c8 run went to retrace 20,200 | The story ran from Adon on apartment 2F through Kaminko's manor (Jovi joins the party), the old man on lab 2F, Krane's Snag Machine scene and the kidnap, the Spy Naps battle with **Teddiursa snagged**, Lily's parts request, Aidan's memo, the world map, and the Gateon Port scene with Zook, Verich and Ardos. Each checkpoint card reloads into its scene (Gateon Port: floor 0x99, story flag 964 = 140, one Shadow Pokémon). No fault, assert or stub appeared in the logs. A suspected fast-text softlock at "MIMI: MIMI!" was the input running out of A presses: with A continuing, fast text finishes the scene (run p9a), and normal speed shows the same box without a prompt arrow |
 | play4 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Gateon Port to Eagun beaten in the Relic Forest (story flag 964 = 270) | The story continued through Gateon Port and Agate Village to Eagun's battle in the Relic Forest. Every run exited normally with no fault, assert or panic. Kaminko's manor (including the basement), HQ, the apartments and lab 2F all behaved correctly afterwards; the trigger for the next story step was not found in that session. Unconfirmed against Dolphin: talking to Eagun again without moving starts nothing until the hero steps away and back |
 | play5 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Eagun (flag 270) to Cipher Lab B1 (flag 320), saved at retrace 18,600 of the last leg (play time 1:46) | The next triggers came from the disassembled floor scripts (234). Teddiursa's heart gauge was emptied and it was purified at the Relic Stone (flags 280–300). The run then went through Mt. Battle's Area 1 booth battles and Vander's scene (310), the PDA mail, the Mystery Facility and the Hexagon Brothers (320), and the Browsix and Corla battles into lab B1. Seven checkpoint cards reload in place. Of 107 runs, none faulted, asserted or panicked. Every apparent stall came from the test input (a mail waiting for A, the talk distance, A presses restarting talks). Lovrina's battle was not reached: the two-Pokémon level-14 team is too weak |
+
+### Mac (2026-12-21)
+
+Apple M4 Max, macOS 27.2.1, Homebrew `llvm@18` (18.1.8), Metal. The link reports the
+same 629 units, 185 host functions and 0 stubbed imports; the self-test and both
+archive probes match. Two headless `--deterministic` runs to the lab (16,500 retraces,
+6 REL links) gave identical MEM1 at 12,000 and identical captures. The reference input
+script was not available, so its MEM1 hashes were not compared. A windowed run at
+1280x720 with `--fps60 --widescreen` (14,400 retraces, fresh card) presented 300 of
+300 frames in every window after the first (296), title through battle to the lab,
+with 71-97% idle. Headless captures of the opening cinematic (16:9) and battle (16:9 and
+4:3) taken before and after the overlay and shadow fix show the 4:3 box and the shadow
+streaks only before it. An in-lab save reloaded from a new process. F11 and Alt+Enter were
+exercised with real key events. No controller was tested.
+
+Mac and arm64 differences the build handles:
+- Clang searches the macOS SDK's libc++ for guest C++; `-nostdinc++` removes it.
+- Mach-O names carry an underscore, and `llvm-cxxfilt` strips one by default.
+- `xdlower` converts floats to integers on arm64 as `fctiwz` and `__cvt_fp2unsigned`
+  do, because arm64 clamps where PowerPC wraps, and splits `llvm.fmuladd` because
+  arm64 would fuse what the x86-64 builds round twice.
 
 The two fixes that took the opening battle to the lab were:
 - guest patch 0009, the MWCC vtable placement in `FloorModuleList`;
@@ -354,8 +376,10 @@ python3 scripts/port_guest.py selftest   # disc-free lowering checks
 python3 scripts/port_guest.py census     # build/port/guest/report.{md,json}
 python3 scripts/port_guest.py probe      # lowered archive parser over the disc
 python3 scripts/port_guest.py link       # build/port/guest/xd-native
+# Mac: export XD_LLVM=$(brew --prefix llvm@18) XD_CLANG=$XD_LLVM/bin/clang
+# (on separate lines); scripts/package_native_mac.py wraps the launcher as an app.
 # Renderer bridge: CMake project in port/render (Aurora submodule), producing
-# libxdrender.so / xdrender.dll next to xd-native.
+# libxdrender.so / libxdrender.dylib / xdrender.dll; copy it next to xd-native.
 
 # Run from the repository root (disc in extracted/GXXE01).
 build/port/guest/xd-native [--fps60] [--widescreen] [--window 1280x720] ...

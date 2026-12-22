@@ -1130,6 +1130,13 @@ private:
             storeGuest(B, I32, B.getInt32(0), B.CreateAdd(list, B.getInt32(8)), false);
             return nullptr;
         }
+        case Intrinsic::fmuladd: {
+            // "Fuse if fast": baseline x86-64 rounds twice and arm64 would fuse.
+            // Split it on arm64 so every host computes the same guest state.
+            if (!hostIsAArch64()) break;
+            Value* product = B.CreateFMul(value(CI->getArgOperand(0), B), value(CI->getArgOperand(1), B));
+            return B.CreateFAdd(product, value(CI->getArgOperand(2), B));
+        }
         case Intrinsic::stacksave:
             return B.CreateLoad(I32, threadSP(B));
         case Intrinsic::stackrestore:
@@ -1215,6 +1222,10 @@ private:
         case Instruction::SRem:
         case Instruction::URem:
             return division(cast<BinaryOperator>(I), B);
+        case Instruction::FPToSI:
+        case Instruction::FPToUI:
+            if (hostIsAArch64()) return floatToInt(I, B);
+            break;
         case Instruction::AtomicRMW:
         case Instruction::AtomicCmpXchg:
         case Instruction::Fence:
@@ -1245,6 +1256,29 @@ private:
         N->mutateType(lower(I->getType()));
         B.Insert(N);
         return N;
+    }
+
+    bool hostIsAArch64() const { return Triple(H->getTargetTriple()).isAArch64(); }
+
+    // Float to integer on arm64 hosts. LLVM leaves out-of-range values undefined,
+    // and arm64 clamps where PowerPC code wraps: (u8)-1.0f would be 0, not 255.
+    // MWCC converts to signed and narrow types with fctiwz (saturating, NaN gives
+    // 0x80000000) and keeps the low bits; u32 is its __cvt_fp2unsigned routine
+    // (negative gives 0, too large or NaN gives 0xFFFFFFFF). x86-64 hosts already
+    // agree with fctiwz except above INT32_MAX and keep their conversion.
+    Value* floatToInt(Instruction* I, IRBuilder<>& B)
+    {
+        Value* x = value(I->getOperand(0), B);
+        Type* T = I->getType();
+        if (!T->isIntegerTy()) fail("vector float conversion in " + CurGuest->getName());
+        const unsigned bits = T->getIntegerBitWidth();
+        const bool toUnsigned32 = I->getOpcode() == Instruction::FPToUI && bits == 32;
+        if (bits > 32) return B.CreateCast(cast<CastInst>(I)->getOpcode(), x, T);
+        Value* converted = B.CreateIntrinsic(toUnsigned32 ? Intrinsic::fptoui_sat : Intrinsic::fptosi_sat,
+                                             {I32, x->getType()}, {x});
+        Value* nan = B.getInt32(toUnsigned32 ? 0xFFFFFFFFu : 0x80000000u);
+        converted = B.CreateSelect(B.CreateFCmpUNO(x, x), nan, converted);
+        return bits < 32 ? B.CreateTrunc(converted, T) : converted;
     }
 
     // Integer division never traps on PowerPC, but host division does. divwu by

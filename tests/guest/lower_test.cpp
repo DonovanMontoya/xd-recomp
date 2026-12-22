@@ -29,6 +29,12 @@ int xdg_guest_ctor_order(void);
 void xdg_guest_fifo_plain(void);
 uint32_t xdg_guest_dma_alignment(void);
 int xdg_guest_use_inlines(int);
+uint32_t xdg_guest_f2u8(float);
+uint32_t xdg_guest_f2u16(float);
+int xdg_guest_f2s16(float);
+int xdg_guest_f2s32(float);
+uint32_t xdg_guest_f2u32(float);
+float xdg_guest_muladd(float, float, float);
 int xdg_guest_sdiv(int, int);
 int xdg_guest_srem(int, int);
 uint32_t xdg_guest_udiv(uint32_t, uint32_t);
@@ -167,6 +173,26 @@ int main()
     CHECK(xd_guest_read32(0x80000034u) == 0xDEADBEEFu);
 
     CHECK(xdg_guest_alloca(10) == 55);
+
+    // Narrow float conversions keep the low bits of a signed word conversion.
+    CHECK(xdg_guest_f2u8(200.9f) == 200);
+    CHECK(xdg_guest_f2u8(-1.0f) == 255);
+    CHECK(xdg_guest_f2u8(300.0f) == 44);
+    CHECK(xdg_guest_f2u16(-2.0f) == 65534);
+    CHECK(xdg_guest_f2s16(40000.0f) == -25536);
+    CHECK(xdg_guest_f2s32(-7.9f) == -7);
+    CHECK(xdg_guest_f2u32(4000000000.0f) == 4000000000u);
+#if defined(__aarch64__)
+    // Out of range as on the console (x86-64 hosts differ here).
+    CHECK(xdg_guest_f2s32(3e9f) == INT32_MAX);
+    CHECK(xdg_guest_f2s32(__builtin_nanf("")) == INT32_MIN);
+    CHECK(xdg_guest_f2u8(3e9f) == 255);
+    CHECK(xdg_guest_f2u32(-1.0f) == 0);
+    CHECK(xdg_guest_f2u32(5e9f) == 0xFFFFFFFFu);
+    CHECK(xdg_guest_f2u32(__builtin_nanf("")) == 0xFFFFFFFFu);
+#endif
+    // (1 + 2^-12)^2 - (1 + 2^-11) is 0 with two roundings and 2^-24 when fused.
+    CHECK(xdg_guest_muladd(1.000244140625f, 1.000244140625f, -1.00048828125f) == 0.0f);
 
     // Integer division follows divw/divwu instead of trapping.
     CHECK(xdg_guest_sdiv(-7, 2) == -3);

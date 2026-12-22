@@ -128,6 +128,15 @@ int guest_alloca(int n)
     return total;
 }
 
+/* Float conversions keep the low bits of fctiwz for narrow types, and a multiply-add
+ * rounds twice on every host. */
+unsigned guest_f2u8(float x) { return (unsigned char)x; }
+unsigned guest_f2u16(float x) { return (unsigned short)x; }
+int guest_f2s16(float x) { return (short)x; }
+int guest_f2s32(float x) { return (int)x; }
+unsigned guest_f2u32(float x) { return (unsigned)x; }
+float guest_muladd(float a, float b, float c) { return a * b + c; }
+
 /* Integer division has PowerPC divw/divwu semantics: it never traps, a zero
  * divisor or 0x80000000 / -1 gives a defined quotient, and remainders are
  * a - (a / b) * b. GSmovie divides OSGetTick() by a silent movie's zero track

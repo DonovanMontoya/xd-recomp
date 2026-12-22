@@ -59,6 +59,11 @@ GUEST_FLAGS = [
     "-Wno-error=int-conversion",
 ]
 
+if sys.platform == "darwin":
+    # LLVM on macOS searches the macOS SDK's libc++ for every C++ compile, the guest's
+    # included, and its headers reject a freestanding PowerPC target.
+    GUEST_FLAGS.append("-nostdinc++")
+
 LOWER_CATEGORIES = [
     ("inline-asm", re.compile(r"inline asm|asm block|nofralloc|MS-style inline assembly")),
     ("atomics", re.compile(r"atomic")),
@@ -529,6 +534,35 @@ def guest_cc_ir(text: str, args) -> str:
     return _IR_GUEST_CALL.sub(rf"\1call {GUEST_CC} ", _IR_GUEST_DEFINE.sub(rf"\1 {GUEST_CC} ", text))
 
 
+MACHO_SYMBOL = re.compile(r"^\s*[0-9a-fA-F]*\s*\(([^)]*)\) (.*?)external (?:\[.*?\] )?_(\S+)")
+
+
+def object_symbols(args, obj: Path):
+    """Yields (name, 'U', 'strong' or 'weak') for each external symbol of a host object.
+
+    Mach-O names carry a leading underscore, and only `llvm-nm -m` tells weak
+    definitions from strong ones there; the -P letters do so for ELF and COFF.
+    """
+    macho = sys.platform == "darwin" and not getattr(args, "host_triple", None)
+    out = subprocess.run([llvm_tool(args, "llvm-nm"), "-m" if macho else "-P", str(obj)], capture_output=True,
+                         text=True, check=True).stdout
+    for line in out.splitlines():
+        if macho:
+            m = MACHO_SYMBOL.match(line)
+            if m and "non-" not in m.group(2):
+                section, attributes, name = m.groups()
+                yield name, "U" if section == "undefined" else "weak" if "weak" in attributes else "strong"
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name, kind = parts[0], parts[1]
+        if kind == "U":
+            yield name, "U"
+        elif kind in "TDBRVW":
+            yield name, "strong" if kind in "TDBR" else "weak"
+
+
 def link_check(builder: GuestBuilder, args) -> int:
     """Builds the game's guest objects and lists what the host must provide."""
     units = game_units(builder)
@@ -559,18 +593,12 @@ def link_check(builder: GuestBuilder, args) -> int:
     objects = [b[1] for b in built]
     defined, undefined = defaultdict(list), defaultdict(set)
     for unit, obj in zip(units, objects):
-        out = subprocess.run([llvm_tool(args, "llvm-nm"), "-P", str(obj)], capture_output=True, text=True,
-                             check=True).stdout
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            name, kind = parts[0], parts[1]
+        for name, kind in object_symbols(args, obj):
             if kind == "U":
                 undefined[name].add(unit)
-            elif kind in "TDBRVW":
+            else:
                 # Weak copies (C inline, C++ vague linkage) may repeat; only strong ones collide.
-                defined[name].append((unit, kind in "TDBR"))
+                defined[name].append((unit, kind == "strong"))
     imports = {n: us for n, us in undefined.items() if n not in defined}
     duplicates = {n: [u for u, strong in us if strong] for n, us in defined.items() if n.startswith("xdg_")}
     duplicates = {n: us for n, us in duplicates.items() if len(us) > 1}
@@ -672,6 +700,10 @@ def link_check(builder: GuestBuilder, args) -> int:
 HOST_SOURCES = [ROOT / "port/src/guest_runtime.cpp", *sorted((ROOT / "port/src/host").glob("*.cpp"))]
 HOST_CXXFLAGS = ["-std=c++20", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fno-strict-aliasing",
                  f"-I{ROOT / 'port/include'}"]
+if sys.platform == "darwin":
+    # arm64 has fused multiply-add, which Clang would use within host expressions;
+    # the other hosts' baseline x86-64 has none, so keep the same arithmetic.
+    HOST_CXXFLAGS.append("-ffp-contract=off")
 LCF_SYMBOL = re.compile(r"^\s*(\w+)\s*=\s*(\w+)\s*\+\s*(0x[0-9A-Fa-f]+|\d+)\s*;", re.M)
 HOST_DEF = re.compile(r"^define (?:[a-z_0-9]+ )*?(.*?) @\"?(xdg_[^\"(]+)\"?\((.*?)\)[^)]*$")
 HOST_DATA = re.compile(r"^@\"?(xdg_[^\" ]+)\"? = (?:[a-z_]+ )*global i32\b")
