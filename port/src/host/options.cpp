@@ -6,6 +6,7 @@
 //             [--frames N] [--unthrottled] [--host-clock] [--deterministic]
 //             [--fps60] [--widescreen] [--async-shaders] [--fullscreen] [--msaa N]
 //             [--anisotropy N] [--window WxH] [--internal-scale N]
+//             [--volume 0-100] [--vsync on|off]
 //             [--text-speed normal|fast] [--battle-speed 1|1.5|2]
 //             [--set KEY=VALUE]
 //
@@ -30,8 +31,8 @@ namespace {
                  "usage: xd-native [--disc DIR] [--card-a FILE|none] [--user DIR] [--config FILE]\n"
                  "                 [--frames N] [--unthrottled] [--host-clock] [--deterministic]\n"
                  "                 [--fps60] [--widescreen] [--async-shaders] [--fullscreen] [--msaa N] [--anisotropy N]\n"
-                 "                 [--window WxH] [--internal-scale N] [--text-speed normal|fast]\n"
-                 "                 [--battle-speed 1|1.5|2] [--set KEY=VALUE]\n");
+                 "                 [--window WxH] [--internal-scale N] [--volume 0-100] [--vsync on|off]\n"
+                 "                 [--text-speed normal|fast] [--battle-speed 1|1.5|2] [--set KEY=VALUE]\n");
     std::exit(2);
 }
 
@@ -78,6 +79,8 @@ void apply(const std::string& key, const std::string& value, std::string& card_a
         s.window_width = parse_u32(key, value.substr(0, x), 320, 16384);
         s.window_height = parse_u32(key, value.substr(x + 1), 240, 16384);
     } else if (key == "internal_scale") s.internal_scale = float(parse_u32(key, value, 0, 8));
+    else if (key == "volume") s.volume = parse_u32(key, value, 0, 100);
+    else if (key == "vsync") s.vsync = parse_bool(key, value);
     else if (key == "text_speed") {
         if (value == "normal" || value == "0") hooks_set_text_speed(0);
         else if (value == "fast" || value == "1") hooks_set_text_speed(1);
@@ -104,6 +107,7 @@ void load_file(const std::string& path, bool required, std::string& card_a)
     }
     std::string line;
     for (int n = 1; std::getline(in, line); n++) {
+        if (n == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);  // written by Windows editors
         std::string t = trim(line);
         if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') continue;
         size_t eq = t.find('=');
@@ -150,7 +154,7 @@ void options_parse(int argc, char** argv, std::string& card_a)
             if (i + 1 >= argc) usage((a + " needs a value").c_str());
             return argv[++i];
         };
-        if (a == "--user" || a == "--config") ++i;
+        if (a == "--user" || a == "--config") next();
         else if (a == "--disc") s.disc_root = next();
         else if (a == "--card-a") card_a = next();
         else if (a == "--frames") s.max_frames = std::strtoull(next().c_str(), nullptr, 10);
@@ -172,6 +176,8 @@ void options_parse(int argc, char** argv, std::string& card_a)
         else if (a == "--anisotropy") apply("anisotropy", next(), card_a);
         else if (a == "--window") apply("window", next(), card_a);
         else if (a == "--internal-scale") apply("internal_scale", next(), card_a);
+        else if (a == "--volume") apply("volume", next(), card_a);
+        else if (a == "--vsync") apply("vsync", next(), card_a);
         else if (a == "--text-speed") apply("text_speed", next(), card_a);
         else if (a == "--battle-speed") apply("battle_speed", next(), card_a);
         else if (a == "--set") {
@@ -190,9 +196,9 @@ void options_log()
     log("options: config %s (%s); user %s; disc %s", g_config_path.c_str(), g_config_loaded ? "loaded" : "absent",
         s.user_dir.c_str(), s.disc_root.c_str());
     log("options: fps60=%d widescreen=%d async_shaders=%d fullscreen=%d msaa=%u anisotropy=%u window=%ux%u internal_scale=%g "
-        "text_speed=%s battle_speed=%g unthrottled=%d virtual_clock=%d deterministic=%d frames=%llu",
+        "volume=%u vsync=%d text_speed=%s battle_speed=%g unthrottled=%d virtual_clock=%d deterministic=%d frames=%llu",
         int(s.fps60), int(s.widescreen), int(s.async_shaders), int(s.fullscreen), s.msaa, s.anisotropy, s.window_width, s.window_height,
-        double(s.internal_scale), s.text_speed ? "fast" : "normal", double(s.battle_speed), int(s.unthrottled), int(s.virtual_clock), int(s.deterministic), (unsigned long long)s.max_frames);
+        double(s.internal_scale), s.volume, int(s.vsync), s.text_speed ? "fast" : "normal", double(s.battle_speed), int(s.unthrottled), int(s.virtual_clock), int(s.deterministic), (unsigned long long)s.max_frames);
 }
 
 } // namespace xdh

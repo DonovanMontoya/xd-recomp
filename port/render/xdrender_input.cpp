@@ -28,7 +28,13 @@ XDR_EXPORT void xdr_input_tick(void)
     const bool* keys = SDL_GetKeyboardState(&count);
     if (!keys || count <= SDL_SCANCODE_F11) return;
     const bool alt = keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT];
-    const bool down = (alt && (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER])) || keys[SDL_SCANCODE_F11];
+    const bool enter = keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER];
+    const bool down = (alt && enter) || keys[SDL_SCANCODE_F11];
     if (down && !was_down) VISetWindowFullscreen(!VIGetWindowFullscreen());
     was_down = down;
+    // Return is START too: keep Alt+Enter from the game until Return is released.
+    static bool blocked = false;
+    const bool block = enter && (alt || blocked);
+    if (block != blocked) PADBlockInput(block);
+    blocked = block;
 }

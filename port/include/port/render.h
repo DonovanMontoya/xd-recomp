@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define XDR_API_VERSION 6
+#define XDR_API_VERSION 7
 
 /* Lens flares use the 2D screen's orthographic projection but belong to the wide scene.
    The host marks them with this depth scale ([2][2]); they are flat at depth 0, so it
@@ -40,6 +40,7 @@ typedef struct {
     float internal_scale;   /* 0: window resolution; N: N x the 640x480 EFB */
     int widescreen;         /* stretch the content framebuffer to the window aspect (preview) */
     int async_shaders;      /* skip draws whose pipeline is still compiling (pop-in) instead of waiting */
+    uint32_t volume;        /* gain of the audio output, percent (0-100) */
 } XdrConfig;
 
 typedef struct {

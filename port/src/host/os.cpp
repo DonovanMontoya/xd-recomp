@@ -123,9 +123,7 @@ void os_init()
     std::tm local{};
 #ifdef _WIN32
     localtime_s(&local, &now);
-    long offset = 0;
-    _get_timezone(&offset);
-    now -= offset;
+    now = _mkgmtime(&local);  // local time as if it were UTC, daylight saving included
 #else
     localtime_r(&now, &local);
     now += local.tm_gmtoff;
@@ -278,7 +276,11 @@ XDG u32 xdg_OSGetResetCode() { return 0; }
 XDG u32 xdg_OSGetResetButtonState() { return 0; }
 XDG void xdg_OSResetSystem(u32 reset, u32 code, u32 force)
 {
-    log("OSResetSystem(%u, 0x%x, %u): exiting", reset, code, force);
+    // Holding B, X and START resets the game to its title, as on the console.
+    const bool restart = !settings().deterministic;
+    log("OSResetSystem(%u, 0x%x, %u): %s", reset, code, force, restart ? "restarting" : "exiting");
+    render_shutdown();
+    if (restart) restart_process();
     std::exit(0);
 }
 XDG u32 xdg_OSGetProgressiveMode() { return g_progressive; }

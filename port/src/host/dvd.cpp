@@ -1,7 +1,9 @@
 // DVD replacement over an extracted disc (files/ plus sys/fst.bin, sys/boot.bin).
 #include "host.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -20,7 +22,10 @@ struct Entry {
 
 std::vector<Entry> g_fst;
 std::map<u32, u32> g_by_offset;  // disc offset -> entry
-std::map<u32, std::FILE*> g_files;
+// Open disc files, most recently used last. The disc has about 2,500 and a session keeps
+// opening more; the C runtime on Windows allows 512 at a time.
+std::vector<std::pair<u32, std::FILE*>> g_files;
+constexpr size_t kMaxOpenFiles = 64;
 
 std::vector<u8> read_file(const std::string& path)
 {
@@ -78,11 +83,18 @@ s32 lookup(const std::string& path)
 
 std::FILE* open_entry(u32 entry)
 {
-    auto it = g_files.find(entry);
-    if (it != g_files.end()) return it->second;
+    auto it = std::find_if(g_files.begin(), g_files.end(), [&](const auto& open) { return open.first == entry; });
+    if (it != g_files.end()) {
+        std::rotate(it, it + 1, g_files.end());
+        return g_files.back().second;
+    }
+    if (g_files.size() >= kMaxOpenFiles) {
+        std::fclose(g_files.front().second);
+        g_files.erase(g_files.begin());
+    }
     std::FILE* f = std::fopen(g_fst[entry].host_path.c_str(), "rb");
-    if (!f) fatal("cannot open disc file %s", g_fst[entry].host_path.c_str());
-    g_files[entry] = f;
+    if (!f) fatal("cannot open disc file %s (%s)", g_fst[entry].host_path.c_str(), std::strerror(errno));
+    g_files.emplace_back(entry, f);
     return f;
 }
 
@@ -112,7 +124,7 @@ void dvd_init_host()
 {
     const std::string& root = settings().disc_root;
     std::vector<u8> boot = read_file(root + "/sys/boot.bin");
-    if (boot.size() < 0x440) fatal("missing %s/sys/boot.bin", root.c_str());
+    if (boot.size() < 0x440) fatal("no extracted game disc at %s (missing sys/boot.bin)", root.c_str());
     if (std::memcmp(boot.data(), "GXXE01", 6) != 0) fatal("unsupported disc: only retail USA GXXE01 is supported");
     std::memcpy(host(0x80000000), boot.data(), 0x20);
 

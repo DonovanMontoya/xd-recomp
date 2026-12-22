@@ -16,6 +16,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -113,9 +114,9 @@ std::string g_capture_path, g_capture_dir;
 std::string executable_dir()
 {
 #ifdef _WIN32
-    char path[MAX_PATH];
-    DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
-    std::string s(path, n);
+    wchar_t path[4096];
+    GetModuleFileNameW(nullptr, path, DWORD(std::size(path)));
+    std::string s = std::filesystem::path(path).string();  // UTF-8, see main()
 #elif defined(__APPLE__)
     char path[4096];
     uint32_t size = sizeof(path);
@@ -132,7 +133,7 @@ std::string executable_dir()
 void* open_library(const std::string& path)
 {
 #ifdef _WIN32
-    return LoadLibraryA(path.c_str());
+    return LoadLibraryW(std::filesystem::path(path).c_str());
 #else
     return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -150,7 +151,9 @@ void* symbol(void* lib, const char* name)
 const char* library_error()
 {
 #ifdef _WIN32
-    return "LoadLibrary failed";
+    static char text[32];
+    std::snprintf(text, sizeof(text), "error %lu", GetLastError());
+    return text;
 #else
     return dlerror();
 #endif
@@ -174,7 +177,11 @@ void render_init()
 #endif
     std::string path = env ? env : executable_dir() + "/" + name;
     void* lib = open_library(path);
+    const char* headless = std::getenv("XD_HEADLESS");
+    const bool offscreen = headless && *headless && std::string(headless) != "0";
     if (!lib) {
+        // Without a window the game would run on unseen.
+        if (!offscreen) fatal("renderer: %s not loaded (%s); XD_RENDER=0 runs without one", path.c_str(), library_error());
         log("renderer: %s not loaded (%s); GP emulation only", path.c_str(), library_error());
         return;
     }
@@ -196,10 +203,8 @@ void render_init()
     config.api_version = XDR_API_VERSION;
     config.memory = host(0x80000000u);
     config.memory_size = XD_MEM1_SIZE;
-    const char* headless = std::getenv("XD_HEADLESS");
-    config.headless = headless && *headless && std::string(headless) != "0";
+    config.headless = offscreen;
     g_headless = config.headless != 0;
-    config.vsync = 0;  // the VI emulation paces frames
     config.app_name = "Pokemon XD";
     const Settings& s = settings();
     config.window_width = s.window_width;
@@ -210,6 +215,8 @@ void render_init()
     config.internal_scale = s.internal_scale;
     config.widescreen = s.widescreen;
     config.async_shaders = s.async_shaders;
+    config.vsync = s.vsync;  // off by default: the VI emulation paces frames
+    config.volume = s.volume;
     static std::string user_path;
     user_path = s.user_dir;
     if (!user_path.empty()) {

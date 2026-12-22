@@ -127,7 +127,9 @@ struct Bridge {
     bool async_shaders = false;
     Wide wide;
     SDL_AudioStream* audio = nullptr;
-    bool audio_enabled = false, audio_failed = false;
+    bool audio_enabled = false;
+    u64 audio_retry_at = 0;  // SDL_GetTicks() of the next attempt while no device opens
+    float volume = 1.0f;
     XdrStats stats = {};
     u64 skipped_vertices = 0;  // position index all ones
 
@@ -569,6 +571,13 @@ void wide_frame()
     if (width && height) {
         w.pixels_x = float(width) / 640.0f;
         w.pixels_y = float(height) / float(kEfbLines);
+    }
+    if (g.widescreen) {
+        // A window narrower than 4:3 has no room to widen into: letterbox instead of
+        // squeezing the picture.
+        const AuroraWindowSize window = aurora_get_window_size();
+        AuroraSetViewportPolicy(window.native_fb_width * 3 < window.native_fb_height * 4 ? AURORA_VIEWPORT_FIT
+                                                                                        : AURORA_VIEWPORT_STRETCH);
     }
     if (g.widescreen && width && height) {
         w.aspect = float(width) / float(height);
@@ -1531,6 +1540,7 @@ XDR_EXPORT int xdr_init(const XdrConfig* config)
     AuroraSetViewportPolicy(config->widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
     g.widescreen = config->widescreen != 0;
     g.async_shaders = config->async_shaders != 0;
+    g.volume = float(std::min(config->volume, 100u)) / 100.0f;
     g.audio_enabled = !config->headless;
     if (const char* audio = std::getenv("XD_AUDIO")) g.audio_enabled = std::strcmp(audio, "0") != 0;
     PADInit();
@@ -1576,19 +1586,22 @@ XDR_EXPORT void xdr_audio(const int16_t* lr, uint32_t frames)
 {
     if (!g.audio_enabled) return;
     if (!g.audio) {
-        if (g.audio_failed) return;
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-            std::fprintf(stderr, "[xdr] audio: %s\n", SDL_GetError());
-            g.audio_failed = true;
+        // Headphones may be plugged in later: keep trying, and report the first failure.
+        const u64 now = SDL_GetTicks();
+        if (now < g.audio_retry_at) return;
+        const bool first = g.audio_retry_at == 0;
+        g.audio_retry_at = now + 2000;
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+            if (first) std::fprintf(stderr, "[xdr] audio: %s\n", SDL_GetError());
             return;
         }
         SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 32000};
         g.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (!g.audio) {
-            std::fprintf(stderr, "[xdr] audio: no output device (%s)\n", SDL_GetError());
-            g.audio_failed = true;
+            if (first) std::fprintf(stderr, "[xdr] audio: no output device (%s)\n", SDL_GetError());
             return;
         }
+        SDL_SetAudioStreamGain(g.audio, g.volume);
         SDL_ResumeAudioStreamDevice(g.audio);
     }
     constexpr int kMaxQueued = 32000 * 4 / 5;  // 200 ms of stereo s16

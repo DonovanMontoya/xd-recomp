@@ -8,10 +8,23 @@
 #include "host.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 using namespace xdh;
 
@@ -77,11 +90,79 @@ Card g_card;
 
 u32 seconds_since_2000();
 
+#ifdef _WIN32
+HANDLE g_lock = INVALID_HANDLE_VALUE;
+#else
+int g_lock = -1;
+#endif
+
+// Holds the card for this process until it ends, so that two running games cannot
+// overwrite each other's saves from their own copies of the card. Only other copies of
+// the port see the lock: reading, copying or replacing the file stays possible.
+bool lock_card()
+{
+#ifdef _WIN32
+    HANDLE h = CreateFileW(std::filesystem::path(g_card.path).c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    OVERLAPPED past_the_end{};
+    past_the_end.OffsetHigh = 1;
+    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &past_the_end) &&
+        GetLastError() == ERROR_LOCK_VIOLATION) {
+        CloseHandle(h);
+        return false;
+    }
+    g_lock = h;
+#else
+    int fd = open(g_card.path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return true;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+        close(fd);
+        return false;
+    }
+    g_lock = fd;
+#endif
+    return true;
+}
+
+// Writes the whole card beside its place and moves it there, so a full disk or a crash
+// never leaves a short file, which later starts would refuse.
+bool write_whole()
+{
+    const std::string part = g_card.path + ".part";
+    std::error_code ec;
+    bool ok = false;
+    if (std::FILE* f = std::fopen(part.c_str(), "wb")) {
+        ok = std::fwrite(g_card.image.data(), 1, g_card.image.size(), f) == g_card.image.size();
+        ok = std::fclose(f) == 0 && ok;
+    }
+    if (ok) {
+        std::filesystem::rename(part, g_card.path, ec);
+        ok = !ec;
+    }
+    if (!ok) {
+        std::filesystem::remove(part, ec);
+        log("memory card: cannot write %s", g_card.path.c_str());
+    }
+    return ok;
+}
+
 // Writes whole sectors of the image back to the file.
 bool flush(u32 offset, u32 length)
 {
     std::FILE* f = std::fopen(g_card.path.c_str(), "r+b");
-    if (!f) f = std::fopen(g_card.path.c_str(), "w+b");
+    std::error_code ec;
+    if (!f && !std::filesystem::exists(g_card.path, ec) && !ec) {  // removed while the game ran
+        card_unlock();
+        if (!write_whole()) return false;
+        lock_card();
+        return true;
+    }
+    // Never truncate a card that cannot be opened: a virus scanner or a backup may hold it.
+    for (int retry = 0; !f && retry < 10; retry++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        f = std::fopen(g_card.path.c_str(), "r+b");
+    }
     if (!f) {
         log("memory card: cannot write %s", g_card.path.c_str());
         return false;
@@ -154,7 +235,11 @@ bool load_image()
         c.image.resize(size);
         bool ok = std::fread(c.image.data(), 1, size, f) == size;
         std::fclose(f);
-        if (!ok) return false;
+        if (!ok || !lock_card()) {
+            log("memory card: %s %s", c.path.c_str(), ok ? "is in use by another running game" : "cannot be read");
+            c.image.clear();
+            return false;
+        }
         log("memory card A: %s", c.path.c_str());
         return true;
     }
@@ -162,7 +247,11 @@ bool load_image()
     std::filesystem::create_directories(std::filesystem::path(c.path).parent_path(), ec);
     c.image.assign(size, 0xFF);
     format_system(c.image.data(), c.cblock);
-    if (!flush(0, size)) return false;
+    if (!write_whole()) {
+        c.image.clear();  // no card, rather than one that every save fails on
+        return false;
+    }
+    lock_card();
     log("memory card A: formatted new card %s", c.path.c_str());
     return true;
 }
@@ -509,6 +598,17 @@ s32 walk(u32 fi, u32 length, Step step)
 // ---- the CARD API ------------------------------------------------------------
 
 void xdh::card_set_path(const std::string& path) { g_card.path = path; }
+
+void xdh::card_unlock()
+{
+#ifdef _WIN32
+    if (g_lock != INVALID_HANDLE_VALUE) CloseHandle(g_lock);
+    g_lock = INVALID_HANDLE_VALUE;
+#else
+    if (g_lock >= 0) close(g_lock);
+    g_lock = -1;
+#endif
+}
 
 XDG void xdg_CARDInit()
 {

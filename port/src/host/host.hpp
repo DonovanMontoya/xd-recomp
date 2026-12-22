@@ -164,6 +164,8 @@ struct Settings {
     u32 anisotropy = 16;         // 1-16
     u32 window_width = 0, window_height = 0;  // 0: renderer default; also the headless surface
     float internal_scale = 0;    // 0: window resolution; N: N x 640x480
+    u32 volume = 100;            // speaker output, percent
+    bool vsync = false;          // wait for the display when presenting; the VI clock paces frames either way
     int text_speed = 0;          // 0 normal, 1 fast (hooks.cpp)
     float battle_speed = 1;      // battle-flow waits divided by this (hooks.cpp)
     std::string user_dir;        // renderer configuration (controller profiles)
@@ -200,5 +202,9 @@ void dvd_init_host();
 
 // Memory card slot A (card.cpp): a raw card image; empty for no card.
 void card_set_path(const std::string& path);
+void card_unlock();  // lets another process use the card (before a restart)
+
+// Starts the game again as a new process with the same arguments (boot.cpp).
+[[noreturn]] void restart_process();
 
 } // namespace xdh
