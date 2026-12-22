@@ -16,8 +16,9 @@ through Aurora, and plays the opening through the first battle to the lab in
 measured runs (below). A save in the lab and a reload into it from a new process
 were measured on Windows. In deterministic mode, Linux and Windows produce
 byte-identical MEM1 through the lab. Since 2026-12-21 it also builds and plays to the lab
-on Apple Silicon (Mac section below). A full playthrough and parity with the recomp have
-not been measured. Nothing here claims more than the runs
+on Apple Silicon (Mac section below). On 2026-12-22 a scripted
+Linux playthrough reached the credits and the post-game (play7 below). Parity with the
+recomp and full playthroughs on Windows and Mac have not been measured. Nothing here claims more than the runs
 recorded.
 
 ## Architecture: the guest model
@@ -115,6 +116,29 @@ entry, the opening cinematic, the opening battle and the lab.
 | play3 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From the P★DA save to Gateon Port; the c8 run went to retrace 20,200 | The story ran from Adon on apartment 2F through Kaminko's manor (Jovi joins the party), the old man on lab 2F, Krane's Snag Machine scene and the kidnap, the Spy Naps battle with **Teddiursa snagged**, Lily's parts request, Aidan's memo, the world map, and the Gateon Port scene with Zook, Verich and Ardos. Each checkpoint card reloads into its scene (Gateon Port: floor 0x99, story flag 964 = 140, one Shadow Pokémon). No fault, assert or stub appeared in the logs. A suspected fast-text softlock at "MIMI: MIMI!" was the input running out of A presses: with A continuing, fast text finishes the scene (run p9a), and normal speed shows the same box without a prompt arrow |
 | play4 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Gateon Port to Eagun beaten in the Relic Forest (story flag 964 = 270) | The story continued through Gateon Port and Agate Village to Eagun's battle in the Relic Forest. Every run exited normally with no fault, assert or panic. Kaminko's manor (including the basement), HQ, the apartments and lab 2F all behaved correctly afterwards; the trigger for the next story step was not found in that session. Unconfirmed against Dolphin: talking to Eagun again without moving starts nothing until the hero steps away and back |
 | play5 | Linux (WSL), headless, `--deterministic`, story checkpoints saved in game | From Eagun (flag 270) to Cipher Lab B1 (flag 320), saved at retrace 18,600 of the last leg (play time 1:46) | The next triggers came from the disassembled floor scripts (234). Teddiursa's heart gauge was emptied and it was purified at the Relic Stone (flags 280–300). The run then went through Mt. Battle's Area 1 booth battles and Vander's scene (310), the PDA mail, the Mystery Facility and the Hexagon Brothers (320), and the Browsix and Corla battles into lab B1. Seven checkpoint cards reload in place. Of 107 runs, none faulted, asserted or panicked. Every apparent stall came from the test input (a mail waiting for A, the talk distance, A presses restarting talks). Lovrina's battle was not reached: the two-Pokémon level-14 team is too weak |
+| play6 | Linux (WSL), headless, `--deterministic`, `--battle-speed 2`, story checkpoints saved in game | From Cipher Lab B1 (flag 320) to the Phenac stadium field (flag 570) | Lovrina, Pyrite, ONBS, Rockspot, Miror B., Realgam and the Phenac Pre Gym were played through; checkpoint cards reload and continue. Of 638 logged runs, 637 exited with 0; one log has no exit code. No log shows a fault or assert. A hero freeze on Phenac's stairs was XD's own Miror B. radar alert waiting for A. The Egrog/Wazzle battle was lost three times: the two-Pokémon party is under-levelled. The Shadow Pokémon met from flag 481 on were knocked out, not snagged |
+| play7 | Linux (WSL), headless, `--deterministic`, `--battle-speed 2`, mostly with the renderer off, story checkpoints saved in game | From Phenac (flag 570) through Citadark Isle, Greevil and the credits (flag 970) to the opened Orre Colosseum (flag 980) | All 36 checkpoint legs replayed from their recorded input with exit code 0, a byte-identical card and a reload. No fault, assert or hang was seen. The final battle through the credits also ran with the renderer on (101,000 retraces). Snagging, purification, the PC, shops, evolution, TMs and the scooter worked. Some battles were retried from emulator-process snapshots; the replays contain only the winning input. The Orre Colosseum battles, most of Mt. Battle and purifying Lugia were not played. The two `--widescreen --fps60` runs covered less than planned, because recorded input drifts at 60 FPS |
+| play8w | Linux (WSL), headless, software renderer, `--deterministic --widescreen --window 854x480`, 60 FPS off | The 36 play7 legs (flags 570-980), each from its own card | All exit with 0. 7 of 36 cards match the 4:3 recording; in the other 29 the recorded input went off course. The plain replays match 36 of 36, and three of those 29 legs match with the renderer on in 4:3 and with `--widescreen` and no renderer. Widescreen draws objects 4:3 skips, which probably moves the game's random numbers. The captures showed two faults, both fixed: the TV picture that XD draws in the screen's top left corner stayed there and never reached the TV, and the Pokémon Storage backdrop stopped at the 4:3 edges. A rerun with the fixes gave the same exit codes and card results; 503 of 528 captures were unchanged, and those that differ are screens (TVs, monitors) and the storage backdrop |
+
+### Windows on a real GPU (2026-12-21)
+
+RTX 2080 (driver 32.0.16.2147, D3D12), Ryzen 3 3100, Windows 11. Title, menus, ship
+cinematic, opening battle, a double battle and the lab rendered correctly at 16:9; the
+opening also at 4:3. With `--fps60 --widescreen` at 1920x1080 and internal scale 3, every
+scene presented 300 of 300 frames per 300 retraces once shaders were cached. Idle time was
+91-95% in menus, 46-69% in the cinematic, 66-76% in battle and 22-28% in the lab. The same
+held in a window, including a resize during the battle.
+
+That run found faults the software adapter had hidden: a crash in `dxcompiler.dll` while
+Windows unloaded the renderer at exit, stalls of up to 6 s on a first run with cold shader
+caches, a 1920x1080 window whose title bar opened off the screen, and lens flares cut at
+the 4:3 edges in widescreen. Captures taken with `XD_CAPTURE_EVERY` before this date can
+show the previous capture's picture: the bridge reused one readback key.
+
+Fixes for all of these are in the tree. The flare and window fixes were checked on the
+software adapters only; the exit and cold-start fixes are unconfirmed on a real GPU. The
+retest did not run: Smart App Control on that PC blocked the new, unsigned `xd-native.exe`
+(CodeIntegrity events 3077 and 3033), although the previous unsigned build had run there.
 
 ### Mac (2026-12-21)
 
@@ -343,7 +367,7 @@ logs the effective values at start. In the launcher's dev build, a
 | Skip intro movies, texture packs, Companion, cheats | — | Not started |
 | Game clock (default) and `--host-clock` | virtual clock | `OSGetTime` follows the VI retrace count, as a console's timebase follows its own progress. While the game runs without waiting, one due retrace is delivered and further ones are held until it waits (or every 4 retraces if it never does). A slow host then slows the game down instead of handing one game frame a long time step. XD steps movement and wall collision by the measured frame length. At 5 or more vsyncs per frame, its own wall test can push the player through the lab elevator door frame into the void (see the elevator row in Measured runs). `--host-clock` restores host time for comparison |
 | `--unthrottled`, `--deterministic` (tests only) | — | `--unthrottled` runs the VI as fast as the host allows (16,500 retraces in 48 s headless). `--deterministic` also stops host time reaching the guest. Retraces happen only when the game waits for one, or after a fixed number of pumps. OS time advances a fixed step per read, and the calendar starts at 2006-01-01. Runs with the same input then repeat, which makes rare bugs reproducible. `--virtual-clock` is accepted for old scripts and is now the default |
-| Shader compilation | wait | Draws wait for a pipeline that is still compiling. A first-time compile stalls that frame instead of drawing it with geometry missing. Aurora's on-disk pipeline cache warms later runs, and the virtual clock keeps a stall from becoming a long game frame. `--async-shaders` (`async_shaders = on`) skips those draws until their pipeline is ready (pop-in) |
+| Shader compilation | wait | Draws wait for a pipeline that is still compiling. A first-time compile stalls that frame instead of drawing it with geometry missing. Aurora's on-disk pipeline cache, in the user directory, warms later runs. If `initial_pipeline_cache.db` sits next to `xd-native`, a new profile starts with that list and compiles it in the background (`scripts/port_shader_seed.py` collects one from earlier runs; it stays under `build/`). The virtual clock keeps a stall from becoming a long game frame. `--async-shaders` (`async_shaders = on`) skips those draws until their pipeline is ready (pop-in) |
 
 Each option keeps the acceptance scenarios in `docs/player-features.md`.
 
@@ -403,7 +427,8 @@ Debugging environment variables:
 - Checks: `XD_HEAP_CHECK=ADDR:N`, `XD_STATIC_GUARD`, `XD_WATCHDOG`, `XD_STRICT_STUBS`.
 - Capture and input: `XD_AUDIO_DUMP=WAV`, `XD_CAPTURE=R:PATH`,
   `XD_CAPTURE_EVERY=K:DIR`, `XD_INPUT=R:BUTTON,...`.
-- Renderer: `XD_HEADLESS=1`, `XD_RENDER=0|PATH`, `XD_AUDIO=0`.
+- Renderer: `XD_HEADLESS=1`, `XD_RENDER=0|PATH`, `XD_AUDIO=0`, `XD_CACHE_DIR=PATH`
+  (shader caches there instead of in the user directory).
 - Profiling: `XD_PROFILE=1` adds a per-report line splitting wall time into GP
   processing (and the bridge within it), retrace/poll, the AI callback (DSP mix,
   audio output) and guest code. On Windows, `XD_SAMPLE=PATH` (with

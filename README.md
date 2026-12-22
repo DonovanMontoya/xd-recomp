@@ -18,11 +18,11 @@ Dolphin-derived hardware support, is still here. See
 | --- | --- |
 | Mac (Apple Silicon) | Builds and plays in a window, with Metal |
 | Linux x86-64 | Builds and plays; tested headless with a software renderer |
-| Windows x86-64 | Builds and plays; tested with a software renderer, not yet with a graphics card |
+| Windows x86-64 | Builds and plays; short graphics-card test passed; fixes for a crash on exit and slow first run await a retest |
 
-A scripted playthrough is in progress and has passed the ONBS chapter. The ending
-has not been reached, so a full playthrough is still unverified. Controllers have
-had little testing. Measured runs and known gaps are in
+A scripted playthrough on Linux has finished the main story, credits included. Full
+playthroughs on Windows and Mac are still unverified, and controllers have had little
+testing. Measured runs and known gaps are in
 [the native port guide](docs/native-port.md).
 
 Play options, all off by default except where the launcher's Mac package turns

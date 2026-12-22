@@ -116,8 +116,10 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   Aurora. Guest code uses the System V convention on Windows x86-64, because the
   decomp calls through mismatched prototypes. Measured: opening battle to the lab
   with all play options on Linux and on Windows D3D12, and a lab save/reload round
-  trip on Windows. Windows runs so far used the WARP software adapter. Mac plays
-  in a window on Metal. A full playthrough and parity are unmeasured. The launcher
+  trip on Windows. Windows also ran the opening to the lab on an RTX 2080; its exit-crash and
+  cold-start fixes are unconfirmed there. Mac plays in a window on Metal. A scripted
+  Linux playthrough reached the credits; parity and full Windows and Mac playthroughs
+  are unmeasured. The launcher
   defaults to the port when a build is found; a saved engine choice is kept. Report census, boot and frame results, never only
   compilation.
 - Guest patches live in `port/patches/xd-decomp-guest` (`port_tree.py --series guest`).
