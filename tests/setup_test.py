@@ -257,8 +257,9 @@ class SetupTests(unittest.TestCase):
 
     def test_long_windows_path_is_refused_before_building(self):
         root = Path('C:/' + 'x' * setup.WINDOWS_PATH_LIMIT)
-        native = SimpleNamespace(root=root, which=lambda tool: tool)
-        with patch.object(setup.sys, 'platform', 'win32'), patch.object(setup.port_toolchain, 'windows', return_value=True):
+        native = SimpleNamespace(root=root, which=lambda tool: tool, prepared=lambda: False)
+        with patch.object(setup.sys, 'platform', 'win32'), patch.object(setup.port_toolchain, 'windows', return_value=True), \
+                patch.object(setup.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 40)):
             self.assertIn('too long', setup.NativeSetup.requirements(native)[0]['text'])
             native.root = Path('C:/Galeforce')
             self.assertEqual(setup.NativeSetup.requirements(native), [])
