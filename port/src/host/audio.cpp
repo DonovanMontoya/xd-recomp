@@ -48,13 +48,6 @@ void wrs32(u8* p, s32 v)
     p[3] = u8(v);
 }
 
-void read_buffers(u32 a, s32 (*bufs)[kFrame], int count)
-{
-    const u8* p = host(a);
-    for (int b = 0; b < count; ++b)
-        for (int i = 0; i < kFrame; ++i, p += 4) bufs[b][i] = rds32(p);
-}
-
 void write_buffers(u32 a, s32 (*bufs)[kFrame], int count)
 {
     u8* p = host(a);
