@@ -29,6 +29,11 @@ See the license for the full terms.
   `LICENSE` files. Host-port edits are kept as patches in `port/patches/xd-decomp`.
   The decomp's data initializer headers are generated locally from the supplied
   retail executable and, like any port binary built from them, are not distributed.
+- [Aurora](https://github.com/encounter/aurora) (MIT) is pinned under `lib/aurora` and
+  renders the native port. Its `LICENSE` and its dependencies' notices are in its
+  source tree.
+- The native launcher downloads contain SDL 3 (zlib license), Dear ImGui (MIT) and the
+  Karla font (OFL), with their texts in `Launcher licenses`.
 - Dear ImGui, SDL, fmt, and other transitive dependencies retain their upstream
   licenses. Their notices remain in the pinned dependency source trees; this
   project-wide notice does not relicense them.

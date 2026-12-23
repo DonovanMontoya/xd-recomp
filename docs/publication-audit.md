@@ -60,3 +60,13 @@ release; the release workflow only creates drafts.
 
 Before publishing, run the disc-free checks and review any changes after the
 audit. GitHub-hosted CI has not been established by local test success alone.
+
+## Review before going public (2026-12-23)
+
+Gitleaks 8.30.1 scanned all 71 commits reachable from the pushed branches, tag and
+pull requests and found no leaks. None of their 392 file versions is binary, and no
+disc, save, module or image file name occurs. The native-port downloads are checked by
+`scripts/package_launcher.py`, which uses the same refusal list as the older packager.
+The five files inherited from ModernGekko-Template (`Makefile`, `scripts/check-build.sh`,
+`scripts/compiler-check/`) come from a repository without a license file; its
+owners' related projects are GPL-3.0.

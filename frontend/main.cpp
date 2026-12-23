@@ -299,7 +299,13 @@ int main(int argc,char** argv) try {
     // Opened by itself: the development profile, disc and port build of this checkout.
     for(auto* path:{&p.game,&p.native,&p.screenshot})if(!path->empty())*path=fs::absolute(*path);
     fs::current_path(checkout);p.user=checkout/"build/user";
+#ifdef __APPLE__
+    p.user/="mac";  // The app setup makes (package_native_mac.py) keeps its saves here.
+#endif
   }
+#endif
+#ifdef XD_NATIVE_ONLY
+  if(p.user.empty())throw std::runtime_error("Galeforce can't find the rest of its folder. Keep it inside the folder it came in. On a Mac, also follow step 2 of START HERE.txt.");
 #endif
   if(p.user.empty())throw std::runtime_error("A dedicated --user-dir is required.");
 #ifdef XD_NATIVE_ONLY
@@ -1167,6 +1173,8 @@ int main(int argc,char** argv) try {
   std::cerr<<e.what()<<'\n';
 #ifdef _WIN32
   if(!errors_visible)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Galeforce",e.what(),nullptr);
+#elif defined(__APPLE__) && defined(XD_NATIVE_ONLY)
+  if(argc==1)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Galeforce",e.what(),nullptr);  // Opened from Finder.
 #endif
   return 1;
 }

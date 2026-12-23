@@ -1,28 +1,41 @@
-Galeforce is an experimental launcher for a recompiled port of **Pokémon XD: Gale of
-Darkness**. This download contains no game data: you need your own retail
-**USA** disc image (`.iso`, `.rvz` or `.gcm`, game ID `GXXE01`).
+**Early development.** Galeforce is the launcher for a native PC, Mac and Linux port
+of **Pokémon XD: Gale of Darkness**. Expect bugs and unfinished parts.
 
-## Install (Apple Silicon Mac)
+These downloads contain the project's source and a prebuilt launcher. They contain
+no game data and no game code: setup builds the game on your computer from your own
+retail **USA** disc image (`.rvz`, `.iso` or `.gcm`, game ID `GXXE01`).
 
-1. Open the `.dmg` and drag **Galeforce** to Applications.
-2. Open Galeforce. macOS will block it the first time because the app is not
-   notarized. Go to **System Settings > Privacy & Security** and choose
-   **Open Anyway**.
-3. Select **Choose disc image...** or drop your disc image onto the window.
-   Galeforce checks the disc, extracts it, and builds native code for your Mac. This
-   takes a few minutes the first time and needs about 3 GB of free space.
-   Nothing is uploaded.
-4. Set up graphics, controls and any optional enhancements or cheats, then
-   choose **Play**. Settings save as you change them.
+## Install
 
-Saves and settings are kept in
-`~/Library/Application Support/Pokemon XD Recomp`, so updating Galeforce keeps them.
-After an update, Galeforce may rebuild native code automatically; it reuses your
-extracted game and doesn't ask for the disc again.
+You need about 14 GB free and an internet connection. Setup tells you if Python, Git
+or a compiler is missing and how to get it.
 
-## Status
+1. Download the file for your computer and unpack it. Keep the folder together.
+2. Open Galeforce:
+   - **Windows:** open `Galeforce.exe`. It isn't signed, so Windows may ask you to
+     choose **More info**, then **Run anyway**. Smart App Control, where it is on,
+     blocks the launcher and the game you build.
+   - **Mac (Apple Silicon):** the app isn't notarized. First type
+     `xattr -dr com.apple.quarantine` and a space in Terminal, drag the unpacked
+     folder onto the window and press Return. Then open Galeforce.
+   - **Linux (x86-64):** run `./Galeforce`.
+3. Choose **Open setup** and pick your disc image in the page that opens.
+4. When setup finishes, choose **Play** in Galeforce.
 
-This is an alpha. Widescreen, 60 FPS, battle speed and several enhancements are
-previews, and a full playthrough has not been verified. Include `Logs/setup.log`
-or `Logs/runtime.log` from the profile folder in bug reports, with private
-paths removed. Never attach disc images or saves.
+To update later, run `git pull` in the folder and open setup again. Saves and
+settings are in `build/user`.
+
+## What has been tested
+
+- **Linux:** a scripted playthrough finished the main story, credits included, with
+  the original picture and with widescreen and 60 FPS, on a software renderer.
+- **Windows:** the opening through the lab, and saving and loading. Fixes for a crash
+  on exit and a slow first start still need a test on a real graphics card.
+- **Mac:** plays in a window with Metal. The current one-step setup has not been run
+  on a Mac yet.
+- Full playthroughs on Windows and Mac, and physical controllers, are untested.
+- These downloads start and show the setup screen in automated checks on all three
+  systems. Opening one on a new computer has not been tested.
+
+For bugs, include your system, graphics card, settings and what you did. Remove
+private paths from logs, and never attach disc images, saves or the built game.

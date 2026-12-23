@@ -1,5 +1,17 @@
 # Galeforce launcher releases
 
+## Native-port downloads
+
+`python3 scripts/package_launcher.py` builds the download for the computer it runs on
+into `build/launcher-release`; `.github/workflows/launcher.yml` does so for Windows,
+Mac and Linux on every change to `main`, and a `v*` tag makes a draft release. The
+download is a project folder at one commit, with its Git link, and the native-only
+launcher at the top. The launcher finds its folder, and **Open setup** starts
+`scripts/setup.py` there. The script unpacks the finished archive and checks its
+contents, Git state, version and first screen.
+
+The rest of this page is mainly about the older, self-contained app (`./xd release`).
+
 Galeforce is the downloadable launcher. A player opens it, selects their own USA disc
 image, and Galeforce prepares the game on their computer. It then shows the usual
 settings, controls, cheats, saves and Companion pages. Settings save as they

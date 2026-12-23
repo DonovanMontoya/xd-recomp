@@ -14,9 +14,11 @@ Dolphin-derived hardware support, is still here. See
 
 ## Status
 
+**Early development.** Expect bugs and unfinished parts.
+
 | Platform | State |
 | --- | --- |
-| Mac (Apple Silicon) | Builds and plays in a window, with Metal |
+| Mac (Apple Silicon) | Builds and plays in a window, with Metal; the current one-step setup is not yet tested here |
 | Linux x86-64 | Builds and plays; tested with a software renderer, also in a window |
 | Windows x86-64 | Builds and plays; short graphics-card test passed; fixes for a crash on exit and slow first run await a retest |
 
@@ -35,6 +37,11 @@ version for now. Each version keeps its own memory card.
 
 You need your own USA disc image (`.rvz`, `.iso` or `.gcm`), about 14 GB of free
 space while it builds, and an internet connection.
+
+The quickest way is a download from the
+[releases page](https://github.com/DonovanMontoya/xd-recomp/releases): a folder with
+the source and a ready-made launcher. Unpack it, open Galeforce and choose **Open
+setup**; its `START HERE.txt` has the details. Or start from Git:
 
 1. Get the project with Git. The source ZIP doesn't work, because setup fetches the
    pinned sources through Git.
@@ -62,18 +69,18 @@ manual builds, command-line options and debugging.
 
 # The older recompiled version
 
-The rest of this page is about the older version. Its launcher version is
-**0.7.0**. The state of the project before the native port became the main version
+The rest of this page is about the older version. It shares its launcher
+and version number with the native port. The state of the project before the native port became the main version
 is on the `legacy/recomp` branch.
 
 ## Get started with the Galeforce app (Apple Silicon Mac)
 
-**Galeforce** is the downloadable launcher. Open it, choose your USA disc image, and
+This is the older, self-contained Galeforce app. Open it, choose your USA disc image, and
 it extracts the game and builds native code on your Mac with its bundled tools.
 That takes a few minutes the first time. No compiler, Git or source checkout is
 needed, and the download contains no game data. See
 [the Galeforce app](docs/galeforce-app.md) for how it works and how releases are built.
-No release has been published yet; `./xd release` builds the app locally.
+It is not on the releases page; `./xd release` builds the app locally.
 
 ## Build from source
 

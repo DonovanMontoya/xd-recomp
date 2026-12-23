@@ -59,7 +59,7 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 
 ## Status and next steps (2026-10-22)
 
-- Experimental alpha, launcher 0.7.0. `frontend/version.hpp` is authoritative.
+- Experimental alpha, launcher 0.1.0 (renumbered from 0.7.0 for the native port). `frontend/version.hpp` is authoritative.
   Public distribution is superproject source and pinned submodule links only.
   GPL-3.0-only terms and dependency notices are in `LICENSE` and `NOTICE.md`.
   The bounded history/dependency review is recorded in `docs/publication-audit.md`;
@@ -102,6 +102,10 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   Packaged scratch-profile setup (UI and worker) and a windowed Metal boot to the
   startup screens were measured; Gatekeeper on a fresh Mac, file dialog/drop,
   gameplay from the release app and hosted CI are unverified.
+- `scripts/package_launcher.py` builds the native-port downloads (project folder with
+  its Git link plus a prebuilt launcher) and `.github/workflows/launcher.yml` runs it
+  on Windows, Mac and Linux. A `v*` tag matching `frontend/version.hpp` makes a draft
+  release from `docs/release-notes.md`; check the downloads, then publish it.
 - Avoid full module rebuilds while decomp builds are running; frontend-only builds
   are light. Generated modules and packaged apps stay private; source licensing
   does not establish eligibility for a game binary release.
