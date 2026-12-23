@@ -176,11 +176,7 @@ The app is signed ad hoc, not notarized. On first launch macOS blocks it; the
 player opens it once from **System Settings > Privacy & Security > Open Anyway**
 (or Control-click > Open on older macOS).
 
-[`release.yml`](../.github/workflows/release.yml) builds on `macos-15` for
-`v*` tags and manual runs, and uploads the image as a workflow artifact. For
-tags it also checks that the tag matches `frontend/version.hpp`, and attaches
-the image to a **draft** release using
-[`release-notes.md`](release-notes.md). Publishing the draft is a separate
+CI does not build this app; run `./xd release` on a Mac. Publishing it is a separate
 manual decision; see the [publication audit](publication-audit.md).
 
 ## Size and platform limits
@@ -212,7 +208,7 @@ for 50 s, reaching the health-and-safety screen at 59.9 FPS (2,274 frames,
 
 Still unverified: a quarantined download on a fresh Mac (Gatekeeper and nested
 tool launches), interactive file selection and drag-and-drop, gameplay past the
-startup screens from the packaged app, and a hosted run of `release.yml`.
+startup screens from the packaged app.
 
 Headless runs sometimes stop at boot on an ImGui assertion reached through
 Dolphin's shader-cache progress display. That happens with the reference module
