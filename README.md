@@ -17,13 +17,13 @@ Dolphin-derived hardware support, is still here. See
 | Platform | State |
 | --- | --- |
 | Mac (Apple Silicon) | Builds and plays in a window, with Metal |
-| Linux x86-64 | Builds and plays; tested headless with a software renderer |
+| Linux x86-64 | Builds and plays; tested with a software renderer, also in a window |
 | Windows x86-64 | Builds and plays; short graphics-card test passed; fixes for a crash on exit and slow first run await a retest |
 
 A scripted playthrough on Linux has finished the main story, credits included,
 both with the original picture and with widescreen and 60 FPS. Full
-playthroughs on Windows and Mac are still unverified, and controllers have had little
-testing. Measured runs and known gaps are in
+playthroughs on Windows and Mac are still unverified. Controllers were tested with
+virtual Xbox and PlayStation pads, not yet with a physical one. Measured runs and known gaps are in
 [the native port guide](docs/native-port.md).
 
 The launcher offers widescreen, 60 FPS, higher resolution, anti-aliasing, texture
