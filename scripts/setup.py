@@ -67,6 +67,7 @@ LINUX_INSTALL = (
     ('pacman', 'sudo pacman -S --needed base-devel git libx11 libxext libxrandr libxcursor libxfixes libxi '
                'libxss libxtst libxkbcommon wayland libdecor libglvnd alsa-lib libpulse pipewire systemd-libs dbus'),
 )
+WINDOWS_PATH_LIMIT = 95
 WINGET = ('winget', 'install', '--exact', '--accept-source-agreements', '--accept-package-agreements', '--id')
 WINDOWS_COMPILER = (*WINGET, 'Microsoft.VisualStudio.2022.BuildTools', '--override',
                     '--passive --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended')
@@ -431,6 +432,11 @@ class NativeSetup(Setup):
     def requirements(self):
         missing = []
         if sys.platform == 'win32':
+            # The compiler stops at 260 characters, and the build adds up to 155 to this folder's path.
+            if len(str(self.root)) > WINDOWS_PATH_LIMIT:
+                missing.append(need(f'This folder’s path is too long for Windows build tools ({len(str(self.root))} characters; the '
+                                    f'limit is {WINDOWS_PATH_LIMIT}). Move the folder somewhere shorter, such as C:\\Galeforce, '
+                                    'and open setup there.'))
             if not self.which('git'):
                 missing.append(need('Git is not installed.', (*WINGET, 'Git.Git'), 'git'))
             if not port_toolchain.windows():

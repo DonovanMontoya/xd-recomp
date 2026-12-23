@@ -33,7 +33,8 @@ WINDOWS, MAC = sys.platform == 'win32', sys.platform == 'darwin'
 KEY = 'windows-x86_64' if WINDOWS else 'macos-arm64' if MAC else 'linux-x86_64'
 ADDED = ('Galeforce.exe', 'Galeforce', 'Galeforce.app/', 'Sys/', 'Launcher licenses/', 'START HERE.txt')
 START = {
-    'windows-x86_64': '''1. Keep this folder together, somewhere with about 14 GB free.
+    'windows-x86_64': '''1. Keep this folder together, somewhere with about 14 GB free and a short path,
+   such as C:\\Galeforce.
 2. Open Galeforce.exe. If Windows says it protected your PC, choose More info,
    then Run anyway. The launcher is not signed.
 3. Choose Open setup and follow the page that opens in your browser.

@@ -93,6 +93,8 @@ starting again continues from there. Closing only the browser tab does not stop 
 - **A download failed its check:** the file is not used. Start again.
 - **"The existing extracted/GXXE01 directory does not pass verification":** setup
   never replaces an extraction it didn't recognise. Move that folder away and retry.
+- **"This folder's path is too long":** Windows build tools stop at 260 characters.
+  Move the project folder somewhere short, such as `C:\Galeforce`.
 - **Windows blocks the game after setup:** Smart App Control blocks unsigned
   programs, and anything built on your own computer is unsigned. Setup warns when
   it is on. Windows Security, under App & browser control, shows its setting.

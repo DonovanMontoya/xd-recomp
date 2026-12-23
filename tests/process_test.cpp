@@ -22,8 +22,10 @@ int main(int argc,char** argv) {
   auto q=[](const char* s){return xd::quote_windows_argument(std::string(s));};
   assert(q("plain")=="plain" && q(R"(C:\dir\file.ini)")==R"(C:\dir\file.ini)");
   assert(q("")=="\"\"" && q("two words")=="\"two words\"");
-  assert(q(R"(C:\Program Files\XD\)")==R"("C:\Program Files\XD\\")");
-  assert(q(R"(say "hi")")==R"("say \"hi\"")" && q(R"(a\\"b)")==R"("a\\\\\"b")");
+  // Raw strings with quotes stay outside assert(): Visual Studio 2022 cannot stringize them.
+  const bool folder=q(R"(C:\Program Files\XD\)")==R"("C:\Program Files\XD\\")";
+  const bool quotes=q(R"(say "hi")")==R"("say \"hi\"")" && q(R"(a\\"b)")==R"("a\\\\\"b")";
+  assert(folder);assert(quotes);
   assert(xd::quote_windows_argument(std::wstring(L"x y"))==L"\"x y\"");
   auto root=fs::temp_directory_path()/("xd-process-test-"+std::to_string(getpid()));
   fs::remove_all(root);

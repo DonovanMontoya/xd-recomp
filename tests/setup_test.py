@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -253,6 +254,14 @@ class SetupTests(unittest.TestCase):
     def test_antivirus_block_is_explained(self):
         with self.assertRaisesRegex(RuntimeError, 'antivirus'):
             self.app.command(sys.executable, '-c', 'print("OSError: [WinError 225] blocked"); raise SystemExit(1)')
+
+    def test_long_windows_path_is_refused_before_building(self):
+        root = Path('C:/' + 'x' * setup.WINDOWS_PATH_LIMIT)
+        native = SimpleNamespace(root=root, which=lambda tool: tool)
+        with patch.object(setup.sys, 'platform', 'win32'), patch.object(setup.port_toolchain, 'windows', return_value=True):
+            self.assertIn('too long', setup.NativeSetup.requirements(native)[0]['text'])
+            native.root = Path('C:/Galeforce')
+            self.assertEqual(setup.NativeSetup.requirements(native), [])
 
     def test_unknown_installer_is_refused(self):
         with self.assertRaises(ValueError):
