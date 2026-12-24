@@ -605,7 +605,12 @@ class NativeSetup(Setup):
         """Puts the launcher just built in place of the one a download came with, so an update reaches it."""
         app = self.root / 'Galeforce.app/Contents'
         target = app / 'MacOS/Galeforce' if sys.platform == 'darwin' else self.root / self.launcher.name
-        if not target.is_file() or digest(target) == digest(self.launcher):
+        # The installed copy differs from the build once it is signed, so remember both.
+        installed = self.log.parent / 'launcher-installed.txt'
+        built = digest(self.launcher)
+        if not target.is_file() or digest(target) == built:
+            return
+        if installed.is_file() and installed.read_text().split() == [built, digest(target)]:
             return
         with self.replaceable(target):
             temporary = target.with_name(target.name + '.new')
@@ -615,6 +620,8 @@ class NativeSetup(Setup):
                         dirs_exist_ok=True)
         if sys.platform == 'darwin':
             self.command('codesign', '--force', '--deep', '--sign', '-', self.root / 'Galeforce.app')
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_text(f'{built} {digest(target)}\n')
         self.say('Updated the launcher in the project folder.')
 
     @contextlib.contextmanager

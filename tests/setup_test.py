@@ -311,6 +311,26 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'new')
         self.assertTrue(((inside / 'Resources' if mac else self.root) / 'Sys/font').is_file())
 
+    def test_a_signed_launcher_is_replaced_only_by_a_new_build(self):
+        app, signed = setup.NativeSetup(self.root), []
+        inside = self.root / 'Galeforce.app/Contents'
+        target = inside / 'MacOS/Galeforce'
+        with patch.object(setup.sys, 'platform', 'darwin'):
+            def sign(*args, **kwargs):
+                target.write_bytes(target.read_bytes() + b' signed')
+                signed.append(args[0])
+            app.command = sign
+            (app.launcher_build / 'Sys').mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'old')
+            app.launcher.write_bytes(b'new')
+            app.refresh_download()
+            app.refresh_download()
+            self.assertEqual((target.read_bytes(), signed), (b'new signed', ['codesign']))
+            app.launcher.write_bytes(b'newer')
+            app.refresh_download()
+            self.assertEqual(target.read_bytes(), b'newer signed')
+
     def test_half_made_tools_are_made_again(self):
         app, commands = setup.NativeSetup(self.root), []
         app.command = lambda *args, **kwargs: commands.append([str(a) for a in args])
