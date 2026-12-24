@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """One-step setup for the native port, on Windows, Mac and Linux.
 
-Opens a local page: choose your disc image, and it extracts the disc, fetches the
-build tools and sources, and builds the game, its renderer and the launcher on this
-computer. It downloads build tools, never game data.
+Extracts your disc image, fetches the build tools and sources, and builds the game,
+its renderer and the launcher on this computer. It downloads build tools, never game
+data. The launcher runs it with --app and shows its progress (frontend/setup_client.hpp).
+The browser page is for a source clone that has no launcher yet.
 
     python3 scripts/setup.py                  the page, in your browser
     python3 scripts/setup.py --disc PATH      the same steps in the terminal
     python3 scripts/setup.py --older          the older recompiled version (Mac, Linux)
 """
 import argparse
+import contextlib
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -51,6 +53,8 @@ BUILD_TOOLS = ('cmake==4.4.4', 'ninja==1.13.0')
 STOPPED = 'Setup stopped. Your disc, saves, and completed build files were kept. Start again to resume.'
 # The page's server ends by itself once nothing has used it for this long.
 IDLE_SECONDS = 15 * 60
+# The exit code of --app when another setup already holds the lock.
+RUNNING = 3
 # Headers SDL needs to open a window and play sound on Linux, and who packages them.
 LINUX_HEADERS = ('X11/Xlib.h', 'X11/extensions/Xext.h', 'X11/extensions/Xrandr.h', 'X11/Xcursor/Xcursor.h',
                  'X11/extensions/Xfixes.h', 'X11/extensions/XInput2.h', 'X11/extensions/scrnsaver.h',
@@ -386,9 +390,16 @@ class Setup:
         verify_game(self.root / 'extracted/GXXE01')
         self.say('Verified original USA main.dol: ' + DOL_SHA1)
 
+    def tools_ready(self):
+        try:
+            return self.python.is_file() and not subprocess.run([str(self.python), '-m', 'pip', '--version'], capture_output=True).returncode
+        except OSError:
+            return False
+
     def local_tools(self):
-        if not self.python.is_file():
-            self.command(sys.executable, '-m', 'venv', self.tools.parent)
+        if not self.tools_ready():
+            # --clear: a setup stopped while making it leaves one without pip.
+            self.command(sys.executable, '-m', 'venv', '--clear', self.tools.parent)
         self.command(self.python, '-m', 'pip', 'install', '--disable-pip-version-check', *BUILD_TOOLS)
 
     def keep_partial(self, partial):
@@ -506,7 +517,9 @@ class NativeSetup(Setup):
             finally:
                 with self.lock:
                     self.busy, self.checked = False, None
-        threading.Thread(target=run, daemon=True).start()
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
 
     def compiler(self):
         prefix = port_toolchain.llvm(self.root)
@@ -579,12 +592,55 @@ class NativeSetup(Setup):
                 shutil.copy2(library, self.port / library.name)
 
         self.stage(6)
-        self.cmake(self.root / 'frontend/launcher', self.launcher_build, 'galeforce', env)
+        with self.replaceable(self.launcher):
+            self.cmake(self.root / 'frontend/launcher', self.launcher_build, 'galeforce', env)
         if sys.platform == 'darwin':
             self.command(sys.executable, self.root / 'scripts/package_native_mac.py')
+        self.refresh_download()
         if not self.prepared():
             raise RuntimeError('Setup finished its steps but part of the game is missing. Send build/setup/setup.log with a bug report.')
         self.drop_imported_disc()
+
+    def refresh_download(self):
+        """Puts the launcher just built in place of the one a download came with, so an update reaches it."""
+        app = self.root / 'Galeforce.app/Contents'
+        target = app / 'MacOS/Galeforce' if sys.platform == 'darwin' else self.root / self.launcher.name
+        if not target.is_file() or digest(target) == digest(self.launcher):
+            return
+        with self.replaceable(target):
+            temporary = target.with_name(target.name + '.new')
+            shutil.copy2(self.launcher, temporary)
+            temporary.replace(target)
+        shutil.copytree(self.launcher_build / 'Sys', (app / 'Resources' if sys.platform == 'darwin' else self.root) / 'Sys',
+                        dirs_exist_ok=True)
+        if sys.platform == 'darwin':
+            self.command('codesign', '--force', '--deep', '--sign', '-', self.root / 'Galeforce.app')
+        self.say('Updated the launcher in the project folder.')
+
+    @contextlib.contextmanager
+    def replaceable(self, program):
+        """Lets the build replace a program that is running, as the launcher is while it shows setup.
+
+        Windows locks a running program's file but allows renaming it."""
+        aside = program.with_name(program.stem + '.previous' + program.suffix)
+        if sys.platform != 'win32' or not program.is_file():
+            yield
+            return
+        try:
+            aside.unlink(missing_ok=True)
+        except OSError:  # An earlier version is still open.
+            aside = program.with_name(f'{program.stem}.previous-{uuid.uuid4().hex[:8]}{program.suffix}')
+        moved = False
+        try:
+            with program.open('r+b'):
+                pass
+        except PermissionError:
+            program.rename(aside)
+            shutil.copy2(aside, program)  # An unchanged launcher needs no relink.
+            moved = True
+        yield
+        if moved:
+            self.say('Reopen Galeforce to use the launcher this setup built.')
 
     def drop_imported_disc(self):
         # The page's upload is this project's own copy; the extraction replaces it.
@@ -755,6 +811,79 @@ def exclusive(path):
     return stream
 
 
+def choose(setup, disc):
+    """Uses the player's own disc image in place: nothing is copied."""
+    disc = Path(disc).expanduser().resolve()
+    if not disc.is_file() or disc.suffix.lower() not in ('.iso', '.rvz', '.gcm'):
+        raise ValueError('Choose an existing ISO, RVZ, or GCM disc image.')
+    setup.disc = disc
+
+
+def app_state(setup, running, full):
+    """The state the launcher draws, one "key=value" a line; repeated keys are lists."""
+    def clean(text):
+        # The launcher's font has no curly double quotes or angle marks.
+        text = str(text).translate({0x201C: '"', 0x201D: '"', 0x203A: '>', 0x00B7: '-'})
+        return text.replace('\\', '\\\\').replace('\r', '').replace('\n', '\\n').replace('\t', '\\t')
+    with setup.lock:
+        rows = [('running', int(running)), ('step', setup.step), ('phase', setup.phase), ('error', setup.error),
+                ('progress', -1 if setup.progress is None else f'{setup.progress:.4f}')]
+        rows += [('name', name) for name in setup.steps] + [('line', line) for line in setup.lines[-200:]]
+    if full:  # Reads files and starts compilers, so only while nothing is being built.
+        rows += [('checked', 1), ('extracted', int(setup.extracted())), ('prepared', int(setup.prepared()))]
+        rows += [('warning', text) for text in setup.warnings()]
+        rows += [('missing', (m['text'], m['command'] or '', m['install'] or '')) for m in setup.prerequisites()]
+    return ''.join(key + '=' + ('\t'.join(map(clean, value)) if isinstance(value, tuple) else clean(value)) + '\n'
+                   for key, value in rows)
+
+
+def in_app(setup, folder, action, disc=None):
+    """Runs one action for the launcher, which reads folder/state.txt and may create folder/cancel."""
+    folder.mkdir(parents=True, exist_ok=True)
+    state, cancel = folder / 'state.txt', folder / 'cancel'
+    cancel.unlink(missing_ok=True)
+
+    def write(text, attempts):
+        temporary = folder / 'state.txt.new'
+        temporary.write_text(text, encoding='utf-8', newline='\n')
+        for attempt in range(attempts):
+            try:
+                temporary.replace(state)
+                return True
+            except PermissionError:  # Windows: the launcher is reading it.
+                time.sleep(0.02)
+        return False
+
+    def job():
+        try:
+            if action == 'start':
+                if disc:
+                    choose(setup, disc)
+                setup.begin()
+                setup.work()
+            elif action.startswith('install-'):
+                setup.install(action.removeprefix('install-')).join()
+            elif action == 'shortcut':
+                setup.shortcut()
+                setup.phase = 'Shortcut added'
+        except (ValueError, OSError) as error:
+            setup.error = str(error)
+
+    worker = threading.Thread(target=job, daemon=True)
+    worker.start()
+    last = None
+    while worker.is_alive():
+        if cancel.exists() and not setup.cancel.is_set():
+            setup.stop()
+        text = app_state(setup, True, False)
+        if text != last and write(text, 1):
+            last = text
+        worker.join(0.25)
+    cancel.unlink(missing_ok=True)
+    write(app_state(setup, False, True), 200)
+    return 1 if setup.error else 0
+
+
 def in_terminal(setup, disc):
     """The whole setup without a browser. Returns the exit code."""
     say = setup.say
@@ -764,11 +893,11 @@ def in_terminal(setup, disc):
         print(text, flush=True)
     setup.say = echo
     if disc:
-        disc = disc.expanduser().resolve()
-        if not disc.is_file() or disc.suffix.lower() not in ('.iso', '.rvz', '.gcm'):
-            print('Choose an existing ISO, RVZ, or GCM disc image.', file=sys.stderr)
+        try:
+            choose(setup, disc)
+        except ValueError as error:
+            print(error, file=sys.stderr)
             return 2
-        setup.disc = disc  # read in place: nothing is copied
     for warning in setup.warnings():
         print(warning)
     try:
@@ -796,6 +925,9 @@ def main():
     parser.add_argument('--disc', type=Path, help='your disc image: run in the terminal, without the page')
     parser.add_argument('--terminal', action='store_true', help='run in the terminal with the disc already extracted')
     parser.add_argument('--no-browser', action='store_true', help='print the page address instead of opening it')
+    parser.add_argument('--app', type=Path, metavar='DIR', help='for the launcher: exchange state through files in DIR')
+    parser.add_argument('--action', default='check', help='with --app',
+                        choices=('check', 'start', 'install-git', 'install-compiler', 'shortcut'))
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error('Install Python 3.11 or newer, then reopen setup.')
@@ -808,6 +940,8 @@ def main():
     address = ROOT / '.cache/setup-address'
     lock = exclusive(ROOT / '.cache/setup.lock')
     if not lock:
+        if args.app:
+            return RUNNING
         url = address.read_text().strip() if address.is_file() else ''
         if url and not (args.disc or args.terminal):
             print('Setup is already open. Returning to its page:\n' + url)
@@ -816,6 +950,8 @@ def main():
             return 0
         parser.error('Setup is already running for this checkout.')
     setup = (OlderSetup if args.older else NativeSetup)()
+    if args.app:
+        return in_app(setup, args.app, args.action, args.disc)
     if args.disc or args.terminal:
         return in_terminal(setup, args.disc)
     token = secrets.token_urlsafe(24)

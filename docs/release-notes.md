@@ -20,10 +20,12 @@ or a compiler is missing and how to get it.
      `xattr -dr com.apple.quarantine` and a space in Terminal, drag the unpacked
      folder onto the window and press Return. Then open Galeforce.
    - **Linux (x86-64):** run `./Galeforce`.
-3. Choose **Open setup** and pick your disc image in the page that opens.
+3. Choose or drop your disc image. Galeforce installs what is missing, builds the game
+   and shows its progress.
 4. When setup finishes, choose **Play** in Galeforce.
 
-To update later, run `git pull` in the folder and open setup again. Saves and
+To update later, run `git pull` in the folder, then choose **Game files** and
+**Update or rebuild** in Galeforce. Saves and
 settings are in `build/user`.
 
 ## What has been tested

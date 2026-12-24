@@ -11,6 +11,10 @@ project(galeforce_native LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)  # mac_focus.mm; before any target
 endif()
+if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+  # Static C++ runtime: a PC may not have the Visual C++ redistributable.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(xd_frontend "${CMAKE_CURRENT_LIST_DIR}/..")
 set(xd_root "${xd_frontend}/..")

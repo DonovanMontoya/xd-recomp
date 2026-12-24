@@ -40,8 +40,10 @@ space while it builds, and an internet connection.
 
 The quickest way is a download from the
 [releases page](https://github.com/DonovanMontoya/xd-recomp/releases): a folder with
-the source and a ready-made launcher. Unpack it, open Galeforce and choose **Open
-setup**; its `START HERE.txt` has the details. Or start from Git:
+the source and a ready-made launcher. Unpack it, open Galeforce and choose
+your disc image: setup runs in the same window. Its `START HERE.txt` has the details.
+
+Or start from Git. A clone has no launcher yet, so setup uses a page in your browser:
 
 1. Get the project with Git. The source ZIP doesn't work, because setup fetches the
    pinned sources through Git.
@@ -61,8 +63,9 @@ setup**; its `START HERE.txt` has the details. Or start from Git:
 
 4. When it finishes, select **Open the launcher**, then **Play**.
 
-After that, open the launcher directly; the page can add a shortcut to it. To
-update, run `git pull` and open setup again: it rebuilds only what changed.
+After that, open the launcher directly; its **Game files** page can add a shortcut.
+To update, run `git pull`, then choose **Update or rebuild** there: it rebuilds only
+what changed.
 [First-time setup](docs/getting-started.md) has the details, a terminal-only
 version and help with errors. [The native port guide](docs/native-port.md) covers
 manual builds, command-line options and debugging.

@@ -1,7 +1,7 @@
 // Starts this program again through xd::spawn_logged, as the launcher starts the
 // native port: arguments survive quoting, stdout and stderr append to the log,
 // and xd::child_ended reports the exit status without blocking.
-#include "launch.hpp"
+#include "setup_client.hpp"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -54,6 +54,13 @@ int main(int argc,char** argv) {
   if(!refused){bool ok=true;auto child=xd::spawn_logged({(root/"missing-program").string()},log,"the missing program");refused=wait(child,ok) && !ok;}
 #endif
   assert(refused);
+  // The state scripts/setup.py writes for the launcher (app_state).
+  std::istringstream file("running=0\nchecked=1\nstep=4\nprogress=0.2500\nphase=Build the game\nerror=one\\ntwo C:\\\\new\n"
+                          "name=First\nname=Second\nextracted=1\nprepared=0\nwarning=w=1\nmissing=Get Git.\twinget\\tinstall\tgit\nmissing=Space\t\t\n");
+  const auto state=xd::parse_setup_state(file);
+  assert(!state.running && state.checked && state.extracted && !state.prepared && state.step==4 && state.progress==0.25);
+  assert(state.phase=="Build the game" && state.error=="one\ntwo C:\\new" && state.steps.size()==2 && state.warnings.at(0)=="w=1");
+  assert(state.missing.size()==2 && state.missing[0].command=="winget\tinstall" && state.missing[0].install=="git" && state.missing[1].install.empty());
   fs::remove_all(root);
-  std::cout<<"Argument quoting, logged child output, exit polling and start failures verified.\n";
+  std::cout<<"Argument quoting, logged child output, exit polling, start failures and setup state verified.\n";
 }

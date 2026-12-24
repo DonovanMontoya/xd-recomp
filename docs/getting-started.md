@@ -1,8 +1,7 @@
 # First-time setup
 
-Setup turns your own disc image into a game built on your computer. It opens a page
-in your browser, but everything runs locally: the disc is not sent anywhere, and
-nothing from the game is downloaded.
+Setup turns your own disc image into a game built on your computer. Everything runs
+locally: the disc is not sent anywhere, and nothing from the game is downloaded.
 
 This page is about the native port. For the older recompiled version, see
 [the last section](#the-older-version).
@@ -19,7 +18,7 @@ This page is about the native port. For the older recompiled version, see
 
 | | Python | Git and compiler |
 |---|---|---|
-| Windows | `Setup Windows.cmd` offers to install it | Install buttons on the page (Git; Visual Studio Build Tools, about 7 GB) |
+| Windows | An install button | Install buttons (Git; Visual Studio Build Tools, about 7 GB) |
 | Mac | From python.org or Homebrew | An install button for Apple's Command Line Tools, which include both |
 | Linux | From your distribution | One command to copy, for apt, dnf or pacman. It includes LLVM 18 |
 
@@ -32,7 +31,23 @@ system setup was tested on. Where the package is missing, as on current Arch, in
 LLVM and Clang 18 another way (apt.llvm.org has them for Debian and older Ubuntu) and
 set `XD_LLVM` to that folder before opening setup.
 
-## Get the project and open setup
+## Download Galeforce and choose your disc
+
+1. Get the file for your computer from the
+   [releases page](https://github.com/DonovanMontoya/xd-recomp/releases) and unpack it.
+   Keep the folder together.
+2. Open Galeforce. The release notes say how to get past the warning for unsigned apps.
+3. Install anything it lists as missing, then choose or drop your disc image. Setup
+   starts by itself and shows its steps in the same window.
+4. When it finishes, choose **Play**.
+
+Galeforce reads your disc image where it is and never changes it. **Game files** has
+**Update or rebuild** and **Add shortcut**.
+
+## Or start from a source clone
+
+A clone has no launcher yet, so setup shows its steps on a page in your browser. The page
+is served by your own computer.
 
 ```sh
 git clone https://github.com/DonovanMontoya/xd-recomp.git
@@ -71,8 +86,8 @@ python3 scripts/setup.py --disc "/path/to/disc.rvz"
 | Build the renderer | Compiles the graphics library |
 | Build the launcher | And, on a Mac, wraps it as an app |
 
-The page works on a copy of the disc image inside the project and deletes that copy
-when setup finishes. Your original file is never changed.
+Your original disc image is never changed. The browser page works on a copy inside the
+project and deletes it when setup finishes; Galeforce and `--disc` need no copy.
 
 ## Updating
 
@@ -80,15 +95,17 @@ when setup finishes. Your original file is never changed.
 git pull
 ```
 
-Then open setup again. It reuses what is still current and rebuilds the rest. Saves
+Then choose **Game files**, **Update or rebuild** in Galeforce, or open the setup file
+again. It reuses what is still current and rebuilds the rest. Saves
 and settings are in `build/user`, which setup does not touch.
 
 ## Stopping and problems
 
-**Stop** ends the current step. Finished work, your disc and your saves are kept, and
-starting again continues from there. Closing only the browser tab does not stop setup.
+**Cancel setup** (**Stop** on the page) ends the current step. Finished work, your disc and your saves are kept, and
+starting again continues from there. Closing Galeforce stops it too; closing only a
+browser tab does not.
 
-- **A step failed:** open **Details** on the page. The full log is
+- **A step failed:** choose **Show setup log** (**Details** on the page). The full log is
   `build/setup/setup.log`. Remove personal paths before sharing it.
 - **A download failed its check:** the file is not used. Start again.
 - **"The existing extracted/GXXE01 directory does not pass verification":** setup

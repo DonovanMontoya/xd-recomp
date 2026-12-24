@@ -96,10 +96,10 @@ still prepare and run the recomp.
 
 Windows has no recomp (ModernGekko has no Windows path here), so the Windows
 launcher is built with `XD_NATIVE_ONLY`: it offers only *Native*, never
-loads ModernGekko, and doesn't prepare a disc. Extract the disc to
-`extracted/GXXE01` (or pass `--game DIR`) and build the port into
-`build/port/guest-win` (`xd-native.exe`, `xdrender.dll` and the DLLs beside it).
-If either is missing, the footer says so and Play explains what to do.
+loads ModernGekko. If the extracted disc or the port build is missing, it shows the
+setup screen, which runs `scripts/setup.py --app build/setup/app` hidden and draws the
+`state.txt` that writes. `--disc PATH` starts setup at once; with `--screenshot NAME` it
+also saves a picture of each step and closes at the end.
 
 ```bat
 scripts\build-launcher-win.cmd test
