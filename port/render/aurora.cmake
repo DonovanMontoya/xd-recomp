@@ -19,6 +19,9 @@
 # 4. Shutdown (lib/gfx/frame.cpp): Aurora frees its staging buffers while the GPU may still
 #    be completing their mapping, which rarely aborted the game as it closed on a Mac.
 #    Shutdown now waits, for at most a second, until no mapping is pending.
+# 5. Shutdown (lib/gx/gx.cpp): Aurora kept its empty-texture objects until the process
+#    exited. They hold the graphics device, so Vulkan was closed after NVIDIA's Linux
+#    driver had unloaded, and the game crashed as it closed. Shutdown releases them.
 set(xd_aurora_upstream "${XD_ROOT}/lib/aurora")
 set(xd_aurora_copy "${CMAKE_CURRENT_BINARY_DIR}/xd-generated/aurora-src")
 
@@ -26,6 +29,7 @@ file(COPY "${xd_aurora_upstream}/" DESTINATION "${xd_aurora_copy}"
      PATTERN ".git" EXCLUDE
      REGEX "/lib/gx/command_processor\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/frame\\.cpp$" EXCLUDE
+     REGEX "/lib/gx/gx\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/tex_copy_conv\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/resources\\.hpp$" EXCLUDE)
 
@@ -70,6 +74,17 @@ void shutdown() {
     wait_for_gpu_progress(std::chrono::milliseconds{1});
   }
   render_worker::synchronize();
+]=])
+xd_end()
+
+xd_begin(lib/gx/gx.cpp)
+xd_replace("  sTextureBindGroupLayout = {};\n" [=[
+  sTextureBindGroupLayout = {};
+  g_emptyTextureBindGroup = {};
+  sEmptySampler = {};
+  sEmptyTextureView = {};
+  sEmptyTexture = {};
+  sPipelineLayout = {};
 ]=])
 xd_end()
 
