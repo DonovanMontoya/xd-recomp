@@ -446,6 +446,7 @@ int main(int argc,char** argv) try {
   ImGui::GetStyle().FontSizeBase=16.0f;ImGui::GetStyle().ScaleAllSizes(dpi);ImGui::GetStyle().FontScaleDpi=dpi;
   ImGui_ImplSDL3_InitForSDLRenderer(window,renderer);ImGui_ImplSDLRenderer3_Init(renderer);
   bool quit=false,dirty=false;xd::Child child{};int frames=0;std::string status="Settings save automatically and apply the next time the game starts.";
+  int result=0;  // A setup run for pictures (--disc with --screenshot) reports its failure.
 #ifdef XD_NATIVE_ONLY
   // Setup runs scripts/setup.py beside this window (setup_client.hpp). Its screen shows
   // until the game is there, while anything is being built, and after a failure.
@@ -1242,7 +1243,8 @@ int main(int argc,char** argv) try {
       const int step=builder.busy()?builder.state.step:99;
       if(step!=captured){captured=step;capture_frame=frames+40;}
       if(frames==capture_frame)picture=p.screenshot.string()+"."+(step==99?"end":std::to_string(step))+".bmp";
-      if(!picture.empty() && step==99){quit=true;if(!builder.state.error.empty())std::cerr<<builder.state.error<<'\n';}
+      if(!picture.empty() && step==99){quit=true;if(!builder.state.error.empty())std::cerr<<builder.state.error<<'\n';
+        result=ready?0:1;}
     } else
 #endif
     if(!p.screenshot.empty() && frames==(p.pointer_test?10:5)){picture=p.screenshot.string();quit=true;}
@@ -1257,7 +1259,7 @@ int main(int argc,char** argv) try {
   if(p.pointer_test && (!settings.fullscreen || dirty || !xd::Settings::load(p.user).fullscreen))
     throw std::runtime_error("Pointer test failed: the fullscreen switch did not register and save.");
   if(dirty)try{settings.save(p.user);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
-  ImGui_ImplSDLRenderer3_Shutdown();ImGui_ImplSDL3_Shutdown();ImGui::DestroyContext();SDL_DestroyTexture(capture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);SDL_Quit();return 0;
+  ImGui_ImplSDLRenderer3_Shutdown();ImGui_ImplSDL3_Shutdown();ImGui::DestroyContext();SDL_DestroyTexture(capture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);SDL_Quit();return result;
 }catch(const std::exception& e){
   std::cerr<<e.what()<<'\n';
 #ifdef _WIN32
