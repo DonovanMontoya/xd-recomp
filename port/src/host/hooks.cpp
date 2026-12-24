@@ -57,7 +57,7 @@ XDG void xdg_peopleSetPosXYZ(u32 group, u32 resource, float x, float y, float z)
 #if defined(XDH_ledge_frames) && !defined(XDH_text_frames)
 XDG s32 xdg_timeGetLastFrameTime();
 #endif
-#if defined(XDH_flare_projection)
+#if defined(XDH_flare_projection) || defined(XDH_movie_projection)
 XDG void xdg_GSmtx44Ortho(u32 m, float t, float b, float l, float r, float n, float f);
 #endif
 #if defined(XDH_distortion_projection) || defined(XDH_screen_texture_projection)
@@ -270,6 +270,14 @@ XDG void XDH_flare_projection(u32 m, float t, float b, float l, float r, float n
 {
     xdg_GSmtx44Ortho(m, t, b, l, r, n, f);
     if (render_wide_scale() < 1.0f) wrf32(m + 0x28, XDR_FLARE_DEPTH_SCALE);  // [2][2]
+}
+#endif
+
+#if defined(XDH_movie_projection)
+XDG void XDH_movie_projection(u32 m, float t, float b, float l, float r, float n, float f)
+{
+    xdg_GSmtx44Ortho(m, t, b, l, r, n, f);
+    if (render_wide_scale() < 1.0f) wrf32(m + 0x28, XDR_MOVIE_DEPTH_SCALE);  // [2][2]; the picture is at depth 0
 }
 #endif
 

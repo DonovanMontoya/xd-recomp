@@ -38,6 +38,10 @@ wrap      spriteSetEnv                                                          
 # This marks their projection, so the bridge lets them reach the real screen edges.
 redirect  game/pxdvs/GSAPI/GSlensFlare/GSlensFlare.cpp::_ZL11lensPrepareP10GSgfxLayerlPA4_f -> GSmtx44Ortho   flare_projection
 
+# Movies (the Genius Sonority logo) are 4:3 pictures that fill the game's screen. This marks
+# their projection, so the bridge keeps their shape instead of stretching them.
+redirect  THPGXYuv2RgbSetup -> GSmtx44Ortho                                         movie_projection
+
 # Battle-start effects and fades: everything fadeDaemon draws covers the whole screen. The
 # first rule knows when it runs; the second marks the 2D projection it draws with.
 wrap      fadeDaemon                                                                fade_daemon

@@ -532,7 +532,7 @@ void efb_copy(u32 value)
 //    scissor mapped; a full-width scissor becomes the original 4:3 screen. An EFB copy of a remapped viewport
 //    copies the remapped rectangle.
 //  - Screen-space orthographic 2D (logical 640-wide extent, full-width viewport) stays
-//    4:3 in the centre too, except full-surface quads. Other orthographic draws
+//    4:3 in the centre too, except full-surface quads that are not movies. Other orthographic draws
 //    (shadow textures in partial viewports, copy passes, the perf bar) are unchanged.
 // With widescreen off the scale is 1 and none of these rules apply.
 
@@ -1176,20 +1176,24 @@ void wide_prepare(u32 fmt, const u8* vertices, u32 count, u32 vertex, u32 primit
             const bool full_width = !w.have_vp || (vp_width >= 600.0f && std::abs(vp_centre - kLogicalCentre) < 16.0f);
             if (wide_ortho_ui() && full_width && width > 600.0f && width < 700.0f) {
                 const bool effect = std::abs(bits_f(proj[4]) - XDR_EFFECT_DEPTH_SCALE) < 1e-7f;
+                const bool movie = std::abs(bits_f(proj[4]) - XDR_MOVIE_DEPTH_SCALE) < 1e-7f;
                 if (effect) wide_keep_shapes(vertices, count, vertex, fmt, primitive);
                 if (effect ||
-                    wide_fullscreen_quad(vertices, count, vertex, fmt, quads) ||
-                    wide_full_width_band(vertices, count, vertex, fmt, primitive)) {
+                    (!movie && (wide_fullscreen_quad(vertices, count, vertex, fmt, quads) ||
+                                wide_full_width_band(vertices, count, vertex, fmt, primitive)))) {
                     w.full_ortho++;
                     kind = effect ? "effect" : "full-ortho";
                 } else {
                     Bounds quad;
-                    if (wide_quad_bounds(vertices, count, vertex, fmt, primitive, quad)) wide_record_corner(quad);
+                    if (!movie && wide_quad_bounds(vertices, count, vertex, fmt, primitive, quad)) wide_record_corner(quad);
                     proj[0] = f_bits(bits_f(proj[0]) * w.scale);
                     proj[1] = f_bits(bits_f(proj[1]) * w.scale);
                     w.ortho_ui++;
                     if (std::abs(bits_f(proj[4]) - XDR_FLARE_DEPTH_SCALE) < 1e-7f) {
                         kind = "flare";
+                    } else if (movie) {
+                        kind = "movie";
+                        if (wide_compress_scissor(scissor)) w.scissor_remaps++;
                     } else {
                         kind = "ortho-ui";
                         attached = wide_panel_sides(vertices, count, vertex, fmt, primitive);
