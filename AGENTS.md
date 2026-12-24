@@ -59,7 +59,7 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 
 ## Status and next steps (2026-10-22)
 
-- Experimental alpha, launcher 0.1.0 (renumbered from 0.7.0 for the native port). `frontend/version.hpp` is authoritative.
+- Experimental alpha, launcher 0.1.1 (renumbered from 0.7.0 for the native port). `frontend/version.hpp` is authoritative.
   Public distribution is superproject source and pinned submodule links only.
   GPL-3.0-only terms and dependency notices are in `LICENSE` and `NOTICE.md`.
   The bounded history/dependency review is recorded in `docs/publication-audit.md`;
