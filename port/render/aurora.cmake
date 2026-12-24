@@ -16,12 +16,16 @@
 #    Aurora's edge samples reach half a texel past the copied rectangle. Widescreen
 #    copies are squeezed, so the pixels beside a shadow texture darkened its border,
 #    and that border repeats across the scene. Samples now stay inside the rectangle.
+# 4. Shutdown (lib/gfx/frame.cpp): Aurora frees its staging buffers while the GPU may still
+#    be completing their mapping, which rarely aborted the game as it closed on a Mac.
+#    Shutdown now waits, for at most a second, until no mapping is pending.
 set(xd_aurora_upstream "${XD_ROOT}/lib/aurora")
 set(xd_aurora_copy "${CMAKE_CURRENT_BINARY_DIR}/xd-generated/aurora-src")
 
 file(COPY "${xd_aurora_upstream}/" DESTINATION "${xd_aurora_copy}"
      PATTERN ".git" EXCLUDE
      REGEX "/lib/gx/command_processor\\.cpp$" EXCLUDE
+     REGEX "/lib/gfx/frame\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/tex_copy_conv\\.cpp$" EXCLUDE
      REGEX "/lib/gfx/resources\\.hpp$" EXCLUDE)
 
@@ -47,6 +51,26 @@ endmacro()
 xd_begin(lib/gfx/resources.hpp)
 xd_replace("inline constexpr uint64_t StorageBufferSize = 8388608;  // 8 MiB"
            "inline constexpr uint64_t StorageBufferSize = 33554432; // 32 MiB (port/render/aurora.cmake)")
+xd_end()
+
+xd_begin(lib/gfx/frame.cpp)
+xd_replace("void shutdown() {\n  render_worker::synchronize();\n" [=[
+void shutdown() {
+  render_worker::synchronize();
+  const auto mapping = [] {
+    for (const auto& state : g_mappingStates) {
+      if (state.load(std::memory_order_acquire) == BufferMapState::Mapping) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto deadline = PresentClock::now() + std::chrono::seconds{1};
+  while (mapping() && PresentClock::now() < deadline) {
+    wait_for_gpu_progress(std::chrono::milliseconds{1});
+  }
+  render_worker::synchronize();
+]=])
 xd_end()
 
 xd_begin(lib/gfx/tex_copy_conv.cpp)
