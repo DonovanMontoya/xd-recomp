@@ -25,6 +25,8 @@ extern "C" {
 #define XDR_FLARE_DEPTH_SCALE (1.0f / 40000.0f)
 /* Marks fades and battle-start effects in the same way: they cover the whole wide screen. */
 #define XDR_EFFECT_DEPTH_SCALE (1.0f / 50000.0f)
+// The same for movies: 4:3 pictures that must not be stretched over the wide screen.
+#define XDR_MOVIE_DEPTH_SCALE (1.0f / 60000.0f)
 
 typedef struct {
     uint32_t api_version;   /* XDR_API_VERSION */

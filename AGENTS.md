@@ -59,7 +59,7 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
 
 ## Status and next steps (2026-10-22)
 
-- Experimental alpha, launcher 0.1.0 (renumbered from 0.7.0 for the native port). `frontend/version.hpp` is authoritative.
+- Experimental alpha, launcher 0.1.1 (renumbered from 0.7.0 for the native port). `frontend/version.hpp` is authoritative.
   Public distribution is superproject source and pinned submodule links only.
   GPL-3.0-only terms and dependency notices are in `LICENSE` and `NOTICE.md`.
   The bounded history/dependency review is recorded in `docs/publication-audit.md`;
@@ -136,7 +136,9 @@ The matching decompilation lives in the sibling `xd-decomp` repository.
   Test runs use a copy of the card (`--card-a`) and their own `--user` directory.
 - `scripts/setup.py` (`NativeSetup`) is the player's path and must keep working from a
   fresh clone on Windows, Mac and Linux. `scripts/port_toolchain.py` finds or installs
-  LLVM 18 and MSVC for it and for `port_guest.py`. The launcher shows a control for the
+  LLVM 18 and MSVC for it and for `port_guest.py`. The launcher runs it with `--app` and
+  draws its steps (`frontend/setup_client.hpp`, `app_state` in `setup.py`: change both together);
+  the browser page is only for a clone without a launcher. The launcher shows a control for the
   native port only if the port honours it; the port rejects `native.ini` keys it does
   not know, so add an option to both together.
 - Guest time follows VI retraces by default (virtual clock, busy-retrace hold in

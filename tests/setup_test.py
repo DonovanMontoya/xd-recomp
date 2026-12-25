@@ -247,6 +247,114 @@ class SetupTests(unittest.TestCase):
         app.drop_imported_disc()
         self.assertTrue(mine.exists())
 
+    def app_rows(self, folder):
+        rows = {}
+        for line in (folder / 'state.txt').read_text(encoding='utf-8').splitlines():
+            key, value = line.split('=', 1)
+            rows.setdefault(key, []).append(value)
+        return rows
+
+    def test_launcher_runs_setup_from_the_players_disc(self):
+        disc = self.root / 'my disc.rvz'
+        disc.write_bytes(b'disc')
+        app, folder, used = setup.NativeSetup(self.root), self.root / 'build/setup/app', []
+        app.prerequisites = lambda: []
+
+        def work():
+            used.append(app.disc)
+            app.stage(2)
+            app.say('back\\slash\ttab')
+        app.work = work
+        self.assertEqual(setup.in_app(app, folder, 'start', disc), 0)
+        rows = self.app_rows(folder)
+        self.assertEqual(used, [disc])
+        self.assertTrue(disc.is_file())
+        self.assertFalse((self.root / 'iso').exists())
+        self.assertEqual((rows['running'], rows['step'], rows['name']), (['0'], ['2'], list(app.steps)))
+        self.assertIn('back\\\\slash\\ttab', rows['line'])
+
+    def test_launcher_sees_what_is_missing_and_bad_discs(self):
+        app, folder = setup.NativeSetup(self.root), self.root / 'app'
+        app.prerequisites = lambda: [setup.need('Get Git.', ('winget', 'x'), 'git')]
+        self.assertEqual(setup.in_app(app, folder, 'check'), 0)
+        self.assertEqual(self.app_rows(folder)['missing'], ['Get Git.\twinget x\tgit'])
+        self.assertEqual(setup.in_app(app, folder, 'start', self.root / 'absent.iso'), 1)
+        self.assertIn('Choose an existing', self.app_rows(folder)['error'][0])
+
+    def test_launcher_cancels_through_a_file(self):
+        app, folder = setup.NativeSetup(self.root), self.root / 'app'
+        app.prerequisites = lambda: []
+        app.extracted = lambda: True
+
+        def extract():
+            (folder / 'cancel').touch()
+            self.assertTrue(app.cancel.wait(10))
+        app.extract, app.build = extract, app.check_cancel
+        self.assertEqual(setup.in_app(app, folder, 'start'), 1)
+        self.assertEqual(self.app_rows(folder)['error'], [setup.STOPPED])
+        self.assertFalse((folder / 'cancel').exists())
+
+    def test_update_replaces_the_downloaded_launcher(self):
+        app = setup.NativeSetup(self.root)
+        app.command = lambda *args, **kwargs: None
+        inside = self.root / 'Galeforce.app/Contents'
+        mac = sys.platform == 'darwin'
+        target = inside / 'MacOS/Galeforce' if mac else self.root / app.launcher.name
+        (app.launcher_build / 'Sys').mkdir(parents=True)
+        (app.launcher_build / 'Sys/font').write_text('new')
+        app.launcher.write_bytes(b'new')
+        app.refresh_download()
+        self.assertFalse(target.exists())  # a source clone has none
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b'old')
+        app.refresh_download()
+        self.assertEqual(target.read_bytes(), b'new')
+        self.assertTrue(((inside / 'Resources' if mac else self.root) / 'Sys/font').is_file())
+
+    def test_a_signed_launcher_is_replaced_only_by_a_new_build(self):
+        app, signed = setup.NativeSetup(self.root), []
+        inside = self.root / 'Galeforce.app/Contents'
+        target = inside / 'MacOS/Galeforce'
+        with patch.object(setup.sys, 'platform', 'darwin'):
+            def sign(*args, **kwargs):
+                target.write_bytes(target.read_bytes() + b' signed')
+                signed.append(args[0])
+            app.command = sign
+            (app.launcher_build / 'Sys').mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'old')
+            app.launcher.write_bytes(b'new')
+            app.refresh_download()
+            app.refresh_download()
+            self.assertEqual((target.read_bytes(), signed), (b'new signed', ['codesign']))
+            app.launcher.write_bytes(b'newer')
+            app.refresh_download()
+            self.assertEqual(target.read_bytes(), b'newer signed')
+
+    def test_half_made_tools_are_made_again(self):
+        app, commands = setup.NativeSetup(self.root), []
+        app.command = lambda *args, **kwargs: commands.append([str(a) for a in args])
+        app.python.parent.mkdir(parents=True)
+        app.python.write_bytes(b'')
+        with patch.object(setup.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
+            app.local_tools()
+        self.assertIn('--clear', commands[0])
+        commands.clear()
+        with patch.object(setup.subprocess, 'run', return_value=SimpleNamespace(returncode=0)):
+            app.local_tools()
+        self.assertEqual(len(commands), 1)
+
+    def test_running_launcher_can_be_replaced(self):
+        app = setup.NativeSetup(self.root)
+        app.say = lambda text: None
+        program = self.root / 'Galeforce.exe'
+        program.write_bytes(b'old')
+        with patch.object(sys, 'platform', 'win32'), patch.object(Path, 'open', side_effect=PermissionError):
+            with app.replaceable(program):
+                pass
+        self.assertEqual(program.read_bytes(), b'old')
+        self.assertEqual((self.root / 'Galeforce.previous.exe').read_bytes(), b'old')
+
     def test_missing_items_carry_their_command(self):
         item = setup.need('Missing', ('winget', 'install', 'a b'), 'git')
         self.assertEqual(item, {'text': 'Missing', 'command': 'winget install "a b"', 'install': 'git'})
@@ -259,6 +367,7 @@ class SetupTests(unittest.TestCase):
         root = Path('C:/' + 'x' * setup.WINDOWS_PATH_LIMIT)
         native = SimpleNamespace(root=root, which=lambda tool: tool, prepared=lambda: False)
         with patch.object(setup.sys, 'platform', 'win32'), patch.object(setup.port_toolchain, 'windows', return_value=True), \
+                patch.object(setup.port_toolchain, 'llvm', return_value=root), \
                 patch.object(setup.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 40)):
             self.assertIn('too long', setup.NativeSetup.requirements(native)[0]['text'])
             native.root = Path('C:/Galeforce')

@@ -31,22 +31,22 @@ BUILD = OUTPUT / 'build'
 REMOTE = 'https://github.com/DonovanMontoya/xd-recomp.git'
 WINDOWS, MAC = sys.platform == 'win32', sys.platform == 'darwin'
 KEY = 'windows-x86_64' if WINDOWS else 'macos-arm64' if MAC else 'linux-x86_64'
-ADDED = ('Galeforce.exe', 'Galeforce', 'Galeforce.app/', 'Sys/', 'Launcher licenses/', 'START HERE.txt')
+ADDED = ('Galeforce.exe', 'Galeforce.previous*.exe', 'Galeforce', 'Galeforce.app/', 'Sys/', 'Launcher licenses/', 'START HERE.txt')
 START = {
     'windows-x86_64': '''1. Keep this folder together, somewhere with about 14 GB free and a short path,
    such as C:\\Galeforce.
 2. Open Galeforce.exe. If Windows says it protected your PC, choose More info,
    then Run anyway. The launcher is not signed.
-3. Choose Open setup and follow the page that opens in your browser.
+3. Choose your disc image. Galeforce builds the game and shows its progress.
 ''',
     'macos-arm64': '''1. Keep this folder together, somewhere with about 14 GB free.
 2. macOS blocks downloaded apps that are not notarized. In Terminal, type
    xattr -dr com.apple.quarantine
    then a space, drag this folder onto the window and press Return.
-3. Open Galeforce, choose Open setup and follow the page that opens in your browser.
+3. Open Galeforce and choose your disc image. It builds the game and shows its progress.
 ''',
     'linux-x86_64': '''1. Keep this folder together, somewhere with about 14 GB free.
-2. Run ./Galeforce, choose Open setup and follow the page that opens in your browser.
+2. Run ./Galeforce and choose your disc image. It builds the game and shows its progress.
    If it does not start, run: sh 'Setup Linux.sh'
 ''',
 }
@@ -109,6 +109,10 @@ def stage_source(folder):
     run(*git, 'config', 'branch.main.merge', 'refs/heads/main')
     run(*git, 'config', '--unset', 'core.logAllRefUpdates')
     (folder / '.git/FETCH_HEAD').unlink()
+    # Git makes its objects read-only, and the xattr step for the Mac download then prints errors.
+    for path in (folder / '.git/objects').rglob('*'):
+        if path.is_file():
+            path.chmod(0o644)
     (folder / '.git/info').mkdir(exist_ok=True)
     (folder / '.git/info/exclude').write_text(''.join(f'/{name}\n' for name in ADDED))
 

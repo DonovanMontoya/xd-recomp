@@ -119,15 +119,19 @@ void os_init()
 {
     fibers_init();
     // OSGetTime counts from 2000-01-01 like the GameCube RTC.
-    std::time_t now = settings().deterministic ? std::time_t(1136073600) : std::time(nullptr);  // 2006-01-01
-    std::tm local{};
+    // Deterministic runs start at one local time, 2005-12-31 19:00, in every time zone.
+    std::time_t now = 1136055600;
+    if (!settings().deterministic) {
+        now = std::time(nullptr);
+        std::tm local{};
 #ifdef _WIN32
-    localtime_s(&local, &now);
-    now = _mkgmtime(&local);  // local time as if it were UTC, daylight saving included
+        localtime_s(&local, &now);
+        now = _mkgmtime(&local);  // local time as if it were UTC, daylight saving included
 #else
-    localtime_r(&now, &local);
-    now += local.tm_gmtoff;
+        localtime_r(&now, &local);
+        now += local.tm_gmtoff;
 #endif
+    }
     g_time_base = u64(now - 946684800) * kTimerClock;
 
     // Low memory (OS globals), as the IPL and OSInit leave them.

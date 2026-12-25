@@ -7,11 +7,9 @@
 #include "saves.hpp"
 #include "game_setup.hpp"
 #include "launch.hpp"
+#include "setup_client.hpp"
 #ifndef XD_NATIVE_ONLY
 #include "frontend_config.hpp"
-#endif
-#ifdef _WIN32
-#include <shellapi.h>
 #endif
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -88,6 +86,11 @@ static xd::Child play_native(const Paths& p,const xd::Settings& s) {
   return xd::start_native(p.native,p.user,s,p.game);
 }
 #ifdef XD_NATIVE_ONLY
+#ifdef __linux__
+static constexpr char ShortcutPlace[]="applications menu";
+#else
+static constexpr char ShortcutPlace[]="desktop";
+#endif
 // The checkout this launcher was built in (build/launcher-*), so it can be opened
 // without arguments. Empty when it was moved elsewhere.
 static fs::path find_checkout() {
@@ -97,21 +100,6 @@ static fs::path find_checkout() {
     if(fs::is_regular_file(dir/"scripts/setup.py",ec))return dir;
     if(dir==dir.parent_path())return {};
   }
-}
-// Setup is a page served by scripts/setup.py, which also updates a finished build.
-static void open_setup(const fs::path& checkout,const fs::path& user) {
-  if(checkout.empty())throw std::runtime_error("Open the Setup file in the folder you downloaded the project to.");
-#ifdef _WIN32
-  // Through the shell: the setup window stays open and shows what it is doing.
-  const auto file=checkout/"Setup Windows.cmd";(void)user;
-  if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,checkout.c_str(),SW_SHOWNORMAL))<=32)
-    throw std::runtime_error("Open \"Setup Windows.cmd\" in "+checkout.string()+".");
-#elif defined(__APPLE__)
-  xd::spawn_logged({"/usr/bin/open",(checkout/"Setup Mac.command").string()},user/"Logs/settings.log","setup");
-#else
-  const auto python=checkout/".cache/tools-venv/bin/python3";
-  xd::spawn_logged({fs::is_regular_file(python)?python.string():"/usr/bin/python3",(checkout/"scripts/setup.py").string()},user/"Logs/settings.log","setup");
-#endif
 }
 #endif
 static std::vector<std::string> fields(const std::string& line) {
@@ -232,6 +220,78 @@ inline bool filled(const char* label,ImVec2 size,ImU32 fill,ImU32 hover,ImU32 in
 }
 inline bool primary(const char* label,ImVec2 size={0,0}){return filled(label,size,Indigo,IndigoHover,Paper);}
 inline bool button(const char* label){return ImGui::Button(label,ImVec2(-FLT_MIN,0));}
+// The setup screen's parts. index is the 1-based step being done.
+inline void setup_steps(const std::vector<std::string>& steps,int index,bool running,bool failed,double progress,float column,const char* note) {
+  auto* list=ImGui::GetWindowDrawList();
+  for(int i=0;i<static_cast<int>(steps.size());i++) {
+    const bool finished=i+1<index,current=i+1==index;
+    const float r=13*dpi;auto pos=ImGui::GetCursorScreenPos();ImVec2 centre(pos.x+r,pos.y+r);
+    ImGui::PushFont(nullptr,14);auto number=std::to_string(i+1);auto size=ImGui::CalcTextSize(number.c_str());
+    if(finished) {
+      list->AddCircleFilled(centre,r,Success);
+      list->AddLine(ImVec2(centre.x-5*dpi,centre.y),ImVec2(centre.x-1.5f*dpi,centre.y+4*dpi),Paper,2*dpi);
+      list->AddLine(ImVec2(centre.x-1.5f*dpi,centre.y+4*dpi),ImVec2(centre.x+5.5f*dpi,centre.y-4*dpi),Paper,2*dpi);
+    } else {
+      if(current)list->AddCircleFilled(centre,r,failed?Danger:Indigo);
+      else list->AddCircle(centre,r-.75f*dpi,Edge,0,1.5f*dpi);
+      list->AddText(ImVec2(centre.x-size.x/2,centre.y-size.y/2),current?Paper:Faint,number.c_str());
+    }
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(pos.x+2*r+14*dpi,pos.y+r-ImGui::GetFontSize()/2));
+    text(steps[i].c_str(),16,current || finished?Ink:Muted,false);
+    ImGui::SetCursorScreenPos(ImVec2(pos.x,pos.y+2*r+10*dpi));
+    if(current && running) {
+      ImGui::SetCursorScreenPos(ImVec2(pos.x+2*r+14*dpi,pos.y+2*r+2*dpi));ImGui::BeginGroup();
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0);ImGui::PushStyleColor(ImGuiCol_FrameBg,v(Wash));
+      ImGui::ProgressBar(progress<0?-1.0f*static_cast<float>(ImGui::GetTime()):static_cast<float>(progress),ImVec2(column-2*r-14*dpi,6*dpi),"");
+      ImGui::PopStyleColor();ImGui::PopStyleVar();
+      hint(note);
+      ImGui::EndGroup();ImGui::Dummy(ImVec2(0,6*dpi));
+    }
+  }
+}
+inline void problem(const char* message,float column) {
+  ImGui::PushStyleColor(ImGuiCol_ChildBg,v(DangerWash));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(16*dpi,12*dpi));
+  ImGui::BeginChild("problem",ImVec2(column,0),ImGuiChildFlags_AutoResizeY|ImGuiChildFlags_AlwaysUseWindowPadding);
+  text(message,16,Danger);ImGui::EndChild();
+  ImGui::PopStyleVar();ImGui::PopStyleColor();ImGui::Dummy(ImVec2(0,8*dpi));
+}
+// Returns whether "Choose disc image" was pressed.
+inline bool disc_zone(float column,const char* formats) {
+  const ImVec2 zone=ImGui::GetCursorScreenPos(),zone_size(column,196*dpi);
+  auto* d=ImGui::GetWindowDrawList();const float radius=12*dpi;
+  d->AddRectFilled(zone,ImVec2(zone.x+zone_size.x,zone.y+zone_size.y),IM_COL32(247,248,252,255),radius);
+  auto dashes=[&](ImVec2 a,ImVec2 b) {
+    const float length=std::hypot(b.x-a.x,b.y-a.y),dash=7*dpi,gap=5*dpi;
+    for(float t=0;t<length;t+=dash+gap){float e=std::min(t+dash,length);
+      d->AddLine(ImVec2(a.x+(b.x-a.x)*t/length,a.y+(b.y-a.y)*t/length),ImVec2(a.x+(b.x-a.x)*e/length,a.y+(b.y-a.y)*e/length),Edge,1.5f*dpi);}
+  };
+  const ImVec2 z1(zone.x+zone_size.x,zone.y+zone_size.y);
+  dashes(ImVec2(zone.x+radius,zone.y),ImVec2(z1.x-radius,zone.y));dashes(ImVec2(zone.x+radius,z1.y),ImVec2(z1.x-radius,z1.y));
+  dashes(ImVec2(zone.x,zone.y+radius),ImVec2(zone.x,z1.y-radius));dashes(ImVec2(z1.x,zone.y+radius),ImVec2(z1.x,z1.y-radius));
+  const float pi=3.14159265f;
+  for(auto [cx,cy,from]:{std::tuple{zone.x+radius,zone.y+radius,pi},{z1.x-radius,zone.y+radius,1.5f*pi},{z1.x-radius,z1.y-radius,0.0f},{zone.x+radius,z1.y-radius,.5f*pi}})
+    {d->PathArcTo(ImVec2(cx,cy),radius,from,from+.5f*pi,8);d->PathStroke(Edge,0,1.5f*dpi);}
+  ImGui::Dummy(zone_size);const ImVec2 after=ImGui::GetCursorScreenPos();
+  auto centred=[&](const char* s,float size,ImU32 color,float y) {
+    ImGui::PushFont(nullptr,size);float w=ImGui::CalcTextSize(s).x;ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(zone.x+(zone_size.x-w)/2,y));text(s,size,color,false);
+  };
+  const float y=zone.y+(zone_size.y-112*dpi)/2;
+  centred("Drop your disc image here",18,Ink,y);
+  const float choose=200*dpi;ImGui::SetCursorScreenPos(ImVec2(zone.x+(zone_size.x-choose)/2,y+34*dpi));
+  const bool pressed=primary("Choose disc image...",ImVec2(choose,42*dpi));
+  centred(formats,14,Muted,y+92*dpi);
+  ImGui::SetCursorScreenPos(after);ImGui::Dummy(ImVec2(0,0));
+  return pressed;
+}
+inline void log_panel(const std::vector<std::string>& lines,float column) {
+  ImGui::PushStyleColor(ImGuiCol_ChildBg,v(IM_COL32(247,248,251,255)));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12*dpi,10*dpi));
+  ImGui::BeginChild("setup-log",ImVec2(column,200*dpi),ImGuiChildFlags_Borders|ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::PushFont(nullptr,14);for(const auto& line:lines)ImGui::TextUnformatted(line.c_str());ImGui::PopFont();
+  if(ImGui::GetScrollY()>=ImGui::GetScrollMaxY())ImGui::SetScrollHereY(1);
+  ImGui::EndChild();ImGui::PopStyleVar();ImGui::PopStyleColor();
+}
 }
 static void theme() {
   using namespace ui;auto& s=ImGui::GetStyle();
@@ -386,8 +446,17 @@ int main(int argc,char** argv) try {
   ImGui::GetStyle().FontSizeBase=16.0f;ImGui::GetStyle().ScaleAllSizes(dpi);ImGui::GetStyle().FontScaleDpi=dpi;
   ImGui_ImplSDL3_InitForSDLRenderer(window,renderer);ImGui_ImplSDLRenderer3_Init(renderer);
   bool quit=false,dirty=false;xd::Child child{};int frames=0;std::string status="Settings save automatically and apply the next time the game starts.";
+  int result=0;  // A setup run for pictures (--disc with --screenshot) reports its failure.
 #ifdef XD_NATIVE_ONLY
-  ready=native_ready();auto last_look=SDL_GetTicks();
+  // Setup runs scripts/setup.py beside this window (setup_client.hpp). Its screen shows
+  // until the game is there, while anything is being built, and after a failure.
+  xd::SetupClient builder(checkout,p.user/"Logs/settings.log");
+  bool setup_problem=false;ready=native_ready();auto last_look=SDL_GetTicks();
+  // --disc starts setup at once. With --screenshot it saves a picture of every step
+  // (NAME.0.bmp, NAME.1.bmp, ...) and closes when setup ends: the packaging check.
+  const bool setup_capture=!p.disc.empty() && !p.screenshot.empty();int captured=-1,capture_frame=0;
+  if(!p.disc.empty()){ready=false;builder.start("start",fs::absolute(p.disc).string());}
+  else if(!ready && p.screenshot.empty())builder.check();
 #endif
   std::vector<std::pair<std::string,std::string>> controllers;
   std::vector<SDL_Gamepad*> opened_gamepads;int capture_binding=-1;
@@ -485,16 +554,30 @@ int main(int argc,char** argv) try {
         }
         if(!expression.empty()){std::snprintf(bindings[capture_binding].value.data(),256,"`%s`",expression.c_str());capture_binding=-1;status="Input captured. Apply custom bindings to save it.";continue;}
       }
-      if(event.type==SDL_EVENT_DROP_FILE && managed && event.drop.data){std::lock_guard lock(picked_mutex);picked=event.drop.data;}
-      ImGui_ImplSDL3_ProcessEvent(&event);if(event.type==SDL_EVENT_QUIT){if(child)status="Close the game window before closing settings.";else quit=true;}}
+      if(event.type==SDL_EVENT_DROP_FILE && (managed || !ready) && event.drop.data){std::lock_guard lock(picked_mutex);picked=event.drop.data;}
+      ImGui_ImplSDL3_ProcessEvent(&event);
+#ifdef XD_NATIVE_ONLY
+      // Back from an installer or a download: look again at what this computer has.
+      if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED && !ready && !setup_problem && (builder.python_missing || !builder.state.missing.empty()))builder.check();
+#endif
+      if(event.type==SDL_EVENT_QUIT){if(child)status="Close the game window before closing settings.";else quit=true;}}
     auto setup=job.status();
 #ifdef XD_NATIVE_ONLY
-    // Setup runs beside this window: notice when it has finished (or moved) the game.
-    if(!child && SDL_GetTicks()-last_look>1000) {
-      last_look=SDL_GetTicks();const char* base=SDL_GetBasePath();
+    if(builder.poll()) {
+      const bool building=builder.current()=="start";setup_problem=building && !builder.state.error.empty();
+      if(building && !setup_problem) {
+        const char* base=SDL_GetBasePath();p.native=xd::setup::find_native({},base?fs::path(base):fs::path{});
+        page=0;last_look=0;status="Your game is ready. Choose Play when you're set.";
+      } else if(builder.current()=="shortcut")status=builder.state.error.empty()?"Added to your "+std::string(ShortcutPlace)+".":builder.state.error;
+    }
+    if(!child && (!last_look || SDL_GetTicks()-last_look>1000)) {
+      last_look=std::max<Uint64>(1,SDL_GetTicks());const char* base=SDL_GetBasePath();
       if(!fs::is_regular_file(p.native))p.native=xd::setup::find_native({},base?fs::path(base):fs::path{});
-      const bool now=native_ready();if(now && !ready)status="Your game is ready. Choose Play when you're set.";
-      ready=now;
+      ready=native_ready() && !setup_problem && !(builder.working() && builder.current()=="start");
+    }
+    {
+      std::string disc;{std::lock_guard lock(picked_mutex);disc.swap(picked);}
+      if(!disc.empty() && !ready && !builder.busy()){setup_problem=false;builder.start("start",disc);}
     }
 #endif
     if(managed) {
@@ -555,7 +638,12 @@ int main(int argc,char** argv) try {
     draw->AddText(ImVec2(mark.x+(46*dpi-monogram.x)/2,mark.y+(46*dpi-monogram.y)/2+1*dpi),ui::BandText,"XD");ImGui::PopFont();
     ImGui::SetCursorScreenPos(ImVec2(mark.x+62*dpi,origin.y+17*dpi));ui::text("Galeforce",21,ui::BandText,false);
     ImGui::SetCursorScreenPos(ImVec2(mark.x+62*dpi,origin.y+45*dpi));
-    ui::text(!ready?(setup.running?"Setting up Pokémon XD: Gale of Darkness":"Pokémon XD: Gale of Darkness needs a one-time setup")
+#ifdef XD_NATIVE_ONLY
+    const bool setting_up=builder.working();
+#else
+    const bool setting_up=setup.running;
+#endif
+    ui::text(!ready?(setting_up?"Setting up Pokémon XD: Gale of Darkness":"Pokémon XD: Gale of Darkness needs a one-time setup")
              :child?"Playing Pokémon XD: Gale of Darkness":"Pokémon XD: Gale of Darkness (USA)",14,ui::BandMuted,false);
     if(ready) {
       const ImVec2 play_size(136*dpi,44*dpi);float x=origin.x+area.x-pad-play_size.x;
@@ -584,16 +672,64 @@ int main(int argc,char** argv) try {
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(32*dpi,32*dpi));ImGui::PushStyleColor(ImGuiCol_Border,ui::v(ui::Line));
       ImGui::BeginChild("setup",ImVec2(area.x-2*pad,bottom-top),ImGuiChildFlags_Borders|ImGuiChildFlags_AlwaysUseWindowPadding);
       ImGui::PopStyleColor();ImGui::PopStyleVar();
-      const float column=std::min(600*dpi,ImGui::GetContentRegionAvail().x);ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+column);
+      const float column=std::min(600*dpi,ImGui::GetContentRegionAvail().x);
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX()+(ImGui::GetContentRegionAvail().x-column)/2);
+      ImGui::BeginGroup();ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+column);
+      const auto& now=builder.state;const bool started=builder.current()=="start" && (builder.working() || setup_problem);
       ui::title("Set up your game");
-      ui::text("Setup opens in your browser. Choose your USA disc image there, and it builds the game on this computer. Nothing is uploaded and no game files are downloaded.",16,ui::Muted);
-      ImGui::Dummy(ImVec2(0,8*dpi));
-      if(ui::primary("Open setup",ImVec2(160*dpi,42*dpi)))try{open_setup(checkout,p.user);status="Setup is opening in your browser.";}catch(const std::exception& e){status=e.what();}
-      ImGui::Dummy(ImVec2(0,8*dpi));
-      if(p.native.empty())ui::hint((std::string("Not built yet: ")+xd::setup::NativeName+" in "+xd::setup::NativeDevDir+".").c_str());
-      if(!fs::is_regular_file(p.game/"sys/main.dol"))ui::hint(("No extracted disc in "+p.game.string()+".").c_str());
-      ui::hint("This window notices when setup has finished.");
-      ImGui::PopTextWrapPos();ImGui::EndChild();
+      ui::text("Galeforce builds Pokémon XD from your own disc so it runs natively on this computer. Nothing is uploaded and no game files are downloaded.",16,ui::Muted);
+      ImGui::Dummy(ImVec2(0,10*dpi));
+      auto retry=[&](const std::string& what,const std::string& disc={}){setup_problem=false;builder.start(what,disc);};
+      if(started && now.step>0)
+        ui::setup_steps(now.steps,now.step,builder.working(),setup_problem,now.progress,column,
+                        now.step==4?"This is the longest step. It takes a few minutes the first time.":"Keep Galeforce open. If you close it, setup continues from here next time.");
+      if(started && builder.working()) {
+        if(now.step==0)ui::hint((now.phase+"...").c_str());
+        if(ImGui::Button("Cancel setup"))builder.cancel();
+      } else if(builder.working()) {
+        ui::text((now.phase+"...").c_str(),16,ui::Ink);
+        ImGui::ProgressBar(-1.0f*static_cast<float>(ImGui::GetTime()),ImVec2(column,6*dpi),"");
+        if(builder.current()!="install-python" && ImGui::Button("Cancel"))builder.cancel();
+      } else {
+        if(!now.error.empty())ui::problem(now.error.c_str(),column);
+        if(checkout.empty()) {
+          ui::text("Galeforce can't find the rest of its folder, which setup needs. Keep it inside the folder it came in.",16,ui::Danger);
+        } else if(builder.python_missing) {
+          ui::text("Python is needed first",18,ui::Ink);
+          ui::text("Setup needs Python 3.11 or newer, and it isn't installed on this computer.",16,ui::Muted);
+#ifdef _WIN32
+          if(ui::primary("Install Python",ImVec2(160*dpi,42*dpi)))builder.install_python();ImGui::SameLine();
+#elif defined(__APPLE__)
+          if(ui::primary("Get Python",ImVec2(160*dpi,42*dpi)))SDL_OpenURL("https://www.python.org/downloads/macos/");ImGui::SameLine();
+#endif
+          if(ImGui::Button("Check again",ImVec2(0,42*dpi)))builder.check();
+        } else if(!now.missing.empty()) {
+          ui::text("This computer needs a few things first",18,ui::Ink);
+          for(std::size_t i=0;i<now.missing.size();i++) {
+            const auto need=now.missing[i];ImGui::PushID(static_cast<int>(i));ImGui::Dummy(ImVec2(0,2*dpi));
+            ui::text(need.text.c_str(),16,ui::Ink);
+            if(!need.install.empty()){if(ui::primary("Install",ImVec2(120*dpi,36*dpi)))retry("install-"+need.install);}
+            else if(!need.command.empty()){ui::hint(need.command.c_str());if(ImGui::Button("Copy command"))ImGui::SetClipboardText(need.command.c_str());}
+            ImGui::PopID();
+          }
+          ImGui::Dummy(ImVec2(0,4*dpi));
+          if(ImGui::Button("Check again"))builder.check();
+        } else if(!now.checked) {
+          ui::text("Checking this computer...",16,ui::Muted);
+        } else if(now.extracted) {
+          ui::text("Your disc is already extracted and checked. Setup builds the game from it.",16,ui::Ink);
+          if(ui::primary(setup_problem?"Try again":"Build the game",ImVec2(180*dpi,42*dpi)))retry("start");
+        } else if(ui::disc_zone(column,"USA version (GXXE01) as .iso, .rvz or .gcm"))choose_disc();
+        if(native_ready() && setup_problem){if(ImGui::Button("Back to the game"))setup_problem=false,last_look=0;}
+        if(builder.busy())ui::hint("Checking this computer...");
+        for(const auto& warning:now.warnings){ImGui::Dummy(ImVec2(0,2*dpi));ui::hint(warning.c_str());}
+      }
+      if(started) {
+        if(builder.working())ImGui::SameLine();
+        if(ImGui::Button(show_log?"Hide setup log":"Show setup log"))show_log=!show_log;
+        if(show_log)ui::log_panel(now.lines,column);
+      }
+      ImGui::PopTextWrapPos();ImGui::EndGroup();ImGui::EndChild();
     } else
 #endif
     if(managed && !ready) {
@@ -609,71 +745,18 @@ int main(int argc,char** argv) try {
       ImGui::Dummy(ImVec2(0,14*dpi));
       if(setup.running || setup.failed) {
         // Setup is a real sequence, so its steps are numbered.
-        const char* steps[]={"Check the disc","Extract the game files","Translate the game code","Build native code"};
-        auto* list=ImGui::GetWindowDrawList();
-        for(int i=0;i<4;i++) {
-          const bool finished=i+1<setup.index,current=i+1==setup.index;
-          const float r=13*dpi;auto pos=ImGui::GetCursorScreenPos();ImVec2 centre(pos.x+r,pos.y+r);
-          ImGui::PushFont(nullptr,14);auto number=std::to_string(i+1);auto size=ImGui::CalcTextSize(number.c_str());
-          if(finished) {
-            list->AddCircleFilled(centre,r,ui::Success);
-            list->AddLine(ImVec2(centre.x-5*dpi,centre.y),ImVec2(centre.x-1.5f*dpi,centre.y+4*dpi),ui::Paper,2*dpi);
-            list->AddLine(ImVec2(centre.x-1.5f*dpi,centre.y+4*dpi),ImVec2(centre.x+5.5f*dpi,centre.y-4*dpi),ui::Paper,2*dpi);
-          } else {
-            if(current)list->AddCircleFilled(centre,r,setup.failed?ui::Danger:ui::Indigo);
-            else list->AddCircle(centre,r-.75f*dpi,ui::Edge,0,1.5f*dpi);
-            list->AddText(ImVec2(centre.x-size.x/2,centre.y-size.y/2),current?ui::Paper:ui::Faint,number.c_str());
-          }
-          ImGui::PopFont();
-          ImGui::SetCursorScreenPos(ImVec2(pos.x+2*r+14*dpi,pos.y+r-ImGui::GetFontSize()/2));
-          ui::text(steps[i],16,current || finished?ui::Ink:ui::Muted,false);
-          ImGui::SetCursorScreenPos(ImVec2(pos.x,pos.y+2*r+10*dpi));
-          if(current && setup.running) {
-            ImGui::SetCursorScreenPos(ImVec2(pos.x+2*r+14*dpi,pos.y+2*r+2*dpi));ImGui::BeginGroup();
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0);ImGui::PushStyleColor(ImGuiCol_FrameBg,ui::v(ui::Wash));
-            ImGui::ProgressBar(setup.progress<0?-1.0f*static_cast<float>(ImGui::GetTime()):static_cast<float>(setup.progress),ImVec2(column-2*r-14*dpi,6*dpi),"");
-            ImGui::PopStyleColor();ImGui::PopStyleVar();
-            ui::hint(setup.index==4?"This takes a few minutes the first time. Keep Galeforce open.":"Keep Galeforce open.");
-            ImGui::EndGroup();ImGui::Dummy(ImVec2(0,6*dpi));
-          }
-        }
+        ui::setup_steps({"Check the disc","Extract the game files","Translate the game code","Build native code"},setup.index,setup.running,setup.failed,setup.progress,column,
+                        setup.index==4?"This takes a few minutes the first time. Keep Galeforce open.":"Keep Galeforce open.");
         ImGui::Dummy(ImVec2(0,4*dpi));
       }
       if(setup.running) {
         if(ImGui::Button("Cancel setup"))job.cancel();
       } else {
         if(setup.failed) {
-          ImGui::PushStyleColor(ImGuiCol_ChildBg,ui::v(ui::DangerWash));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(16*dpi,12*dpi));
-          ImGui::BeginChild("problem",ImVec2(column,0),ImGuiChildFlags_AutoResizeY|ImGuiChildFlags_AlwaysUseWindowPadding);
-          ui::text(setup.error.c_str(),16,ui::Danger);ImGui::EndChild();
-          ImGui::PopStyleVar();ImGui::PopStyleColor();ImGui::Dummy(ImVec2(0,8*dpi));
+          ui::problem(setup.error.c_str(),column);
         }
         // The whole panel accepts a dropped disc image; the zone says so.
-        const ImVec2 zone=ImGui::GetCursorScreenPos(),zone_size(column,196*dpi);
-        auto* d=ImGui::GetWindowDrawList();const float radius=12*dpi;
-        d->AddRectFilled(zone,ImVec2(zone.x+zone_size.x,zone.y+zone_size.y),IM_COL32(247,248,252,255),radius);
-        auto dashes=[&](ImVec2 a,ImVec2 b) {
-          const float length=std::hypot(b.x-a.x,b.y-a.y),dash=7*dpi,gap=5*dpi;
-          for(float t=0;t<length;t+=dash+gap){float e=std::min(t+dash,length);
-            d->AddLine(ImVec2(a.x+(b.x-a.x)*t/length,a.y+(b.y-a.y)*t/length),ImVec2(a.x+(b.x-a.x)*e/length,a.y+(b.y-a.y)*e/length),ui::Edge,1.5f*dpi);}
-        };
-        const ImVec2 z1(zone.x+zone_size.x,zone.y+zone_size.y);
-        dashes(ImVec2(zone.x+radius,zone.y),ImVec2(z1.x-radius,zone.y));dashes(ImVec2(zone.x+radius,z1.y),ImVec2(z1.x-radius,z1.y));
-        dashes(ImVec2(zone.x,zone.y+radius),ImVec2(zone.x,z1.y-radius));dashes(ImVec2(z1.x,zone.y+radius),ImVec2(z1.x,z1.y-radius));
-        const float pi=3.14159265f;
-        for(auto [cx,cy,from]:{std::tuple{zone.x+radius,zone.y+radius,pi},{z1.x-radius,zone.y+radius,1.5f*pi},{z1.x-radius,z1.y-radius,0.0f},{zone.x+radius,z1.y-radius,.5f*pi}})
-          {d->PathArcTo(ImVec2(cx,cy),radius,from,from+.5f*pi,8);d->PathStroke(ui::Edge,0,1.5f*dpi);}
-        ImGui::Dummy(zone_size);const ImVec2 after=ImGui::GetCursorScreenPos();
-        auto centred=[&](const char* s,float size,ImU32 color,float y) {
-          ImGui::PushFont(nullptr,size);float w=ImGui::CalcTextSize(s).x;ImGui::PopFont();
-          ImGui::SetCursorScreenPos(ImVec2(zone.x+(zone_size.x-w)/2,y));ui::text(s,size,color,false);
-        };
-        const float y=zone.y+(zone_size.y-112*dpi)/2;
-        centred("Drop your disc image here",18,ui::Ink,y);
-        const float choose=200*dpi;ImGui::SetCursorScreenPos(ImVec2(zone.x+(zone_size.x-choose)/2,y+34*dpi));
-        if(ui::primary("Choose disc image...",ImVec2(choose,42*dpi)))choose_disc();
-        centred("USA version (GXXE01) as .iso, .rvz, .gcm, .ciso or .gcz",14,ui::Muted,y+92*dpi);
-        ImGui::SetCursorScreenPos(after);ImGui::Dummy(ImVec2(0,0));
+        if(ui::disc_zone(column,"USA version (GXXE01) as .iso, .rvz, .gcm, .ciso or .gcz"))choose_disc();
         if(fs::is_regular_file(layout.game()/"sys/main.dol")) {
           ImGui::Dummy(ImVec2(0,4*dpi));
           if(ImGui::Button("Retry with the files already extracted"))job.start(layout,{});
@@ -683,11 +766,7 @@ int main(int argc,char** argv) try {
         ImGui::Dummy(ImVec2(0,10*dpi));
         if(ImGui::Button(show_log?"Hide setup log":"Show setup log"))show_log=!show_log;
         if(show_log) {
-          ImGui::PushStyleColor(ImGuiCol_ChildBg,ui::v(IM_COL32(247,248,251,255)));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12*dpi,10*dpi));
-          ImGui::BeginChild("setup-log",ImVec2(column,200*dpi),ImGuiChildFlags_Borders|ImGuiChildFlags_AlwaysUseWindowPadding);
-          ImGui::PushFont(nullptr,14);for(const auto& line:job.log())ImGui::TextUnformatted(line.c_str());ImGui::PopFont();
-          if(ImGui::GetScrollY()>=ImGui::GetScrollMaxY())ImGui::SetScrollHereY(1);
-          ImGui::EndChild();ImGui::PopStyleVar();ImGui::PopStyleColor();
+          ui::log_panel(job.log(),column);
         }
       }
       ImGui::PopTextWrapPos();ImGui::EndGroup();
@@ -1111,7 +1190,11 @@ int main(int argc,char** argv) try {
       ui::row("Pokémon XD: Gale of Darkness (USA)",("Extracted in "+p.game.string()).c_str());
       if(ui::button("Open folder"))open_folder(p.game);
       ui::row("Update or rebuild","Setup rebuilds only what changed. Saves and settings stay as they are. Close the game first.");
-      if(ui::button("Open setup"))try{open_setup(checkout,p.user);status="Setup is opening in your browser.";}catch(const std::exception& e){status=e.what();}
+      ImGui::BeginDisabled(builder.busy() || checkout.empty());
+      if(ui::button("Update or rebuild")){builder.start("start");ready=false;}
+      ui::row("Shortcut",("Add Galeforce to your "+std::string(ShortcutPlace)+".").c_str());
+      if(ui::button("Add shortcut"))builder.start("shortcut");
+      ImGui::EndDisabled();
     }
 #endif
     if(page==10 && managed) {
@@ -1142,10 +1225,7 @@ int main(int argc,char** argv) try {
       const float right=origin.x+area.x-pad,text_y=bottom+(footer-14*dpi)/2-1*dpi;
       ImGui::SetCursorScreenPos(ImVec2(origin.x+pad,text_y));
       ImGui::PushClipRect(ImVec2(origin.x+pad,bottom),ImVec2(right-logs_width-version_width-32*dpi,bottom+footer),true);
-#ifndef XD_NATIVE_ONLY
-      if(ready)
-#endif
-      ui::text(status.c_str(),14,ui::Muted,false);ImGui::PopClipRect();
+      if(ready)ui::text(status.c_str(),14,ui::Muted,false);ImGui::PopClipRect();
       ImGui::SetCursorScreenPos(ImVec2(right-logs_width-version_width-16*dpi,text_y));ui::text(version.c_str(),14,ui::Faint,false);
       ImGui::SetCursorScreenPos(ImVec2(right-logs_width,bottom+(footer-ImGui::GetFrameHeight())/2));
       if(ImGui::Button(logs))open_folder(p.user/"Logs");
@@ -1157,10 +1237,21 @@ int main(int argc,char** argv) try {
     SDL_SetRenderScale(renderer,io.DisplayFramebufferScale.x,io.DisplayFramebufferScale.y);
     SDL_SetRenderDrawColor(renderer,14,18,28,255);SDL_RenderClear(renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(),renderer);
-    if(!p.screenshot.empty() && frames==(p.pointer_test?10:5)) {
+    std::string picture;
+#ifdef XD_NATIVE_ONLY
+    if(setup_capture) {
+      const int step=builder.busy()?builder.state.step:99;
+      if(step!=captured){captured=step;capture_frame=frames+40;}
+      if(frames==capture_frame)picture=p.screenshot.string()+"."+(step==99?"end":std::to_string(step))+".bmp";
+      if(!picture.empty() && step==99){quit=true;if(!builder.state.error.empty())std::cerr<<builder.state.error<<'\n';
+        result=ready?0:1;}
+    } else
+#endif
+    if(!p.screenshot.empty() && frames==(p.pointer_test?10:5)){picture=p.screenshot.string();quit=true;}
+    if(!picture.empty()) {
       auto* pixels=SDL_RenderReadPixels(renderer,nullptr);
-      if(!pixels || !SDL_SaveBMP(pixels,p.screenshot.string().c_str()))throw std::runtime_error(SDL_GetError());
-      SDL_DestroySurface(pixels);quit=true;
+      if(!pixels || !SDL_SaveBMP(pixels,picture.c_str()))throw std::runtime_error(SDL_GetError());
+      SDL_DestroySurface(pixels);
     }
     if(capture)SDL_SetRenderTarget(renderer,nullptr);
     SDL_RenderPresent(renderer);++frames;SDL_Delay(10);
@@ -1168,7 +1259,7 @@ int main(int argc,char** argv) try {
   if(p.pointer_test && (!settings.fullscreen || dirty || !xd::Settings::load(p.user).fullscreen))
     throw std::runtime_error("Pointer test failed: the fullscreen switch did not register and save.");
   if(dirty)try{settings.save(p.user);}catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
-  ImGui_ImplSDLRenderer3_Shutdown();ImGui_ImplSDL3_Shutdown();ImGui::DestroyContext();SDL_DestroyTexture(capture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);SDL_Quit();return 0;
+  ImGui_ImplSDLRenderer3_Shutdown();ImGui_ImplSDL3_Shutdown();ImGui::DestroyContext();SDL_DestroyTexture(capture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);for(auto* pad:opened_gamepads)SDL_CloseGamepad(pad);SDL_Quit();return result;
 }catch(const std::exception& e){
   std::cerr<<e.what()<<'\n';
 #ifdef _WIN32
