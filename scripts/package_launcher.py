@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,6 +146,11 @@ def stage_launcher(folder):
 
 
 def archive(folder):
+    # A zip has no time zone. Unpacked west of where it was made, new files are dated in the
+    # future, and ninja then runs CMake again and again instead of building.
+    earlier = time.time() - 2 * 24 * 3600
+    for path in folder.rglob('*'):
+        os.utime(path, (earlier, earlier))
     if WINDOWS:
         target = OUTPUT / f'Galeforce-{VERSION}-{KEY}.zip'
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as file:
@@ -167,7 +173,10 @@ def check(target):
     base = Path(tempfile.mkdtemp())
     try:
         if WINDOWS:
-            zipfile.ZipFile(target).extractall(base)
+            with zipfile.ZipFile(target) as file:
+                if max(time.mktime((*entry.date_time, 0, 0, -1)) for entry in file.infolist()) > time.time() - 24 * 3600:
+                    raise SystemExit('The download has files that would be dated in the future in another time zone.')
+                file.extractall(base)
         else:
             run('tar', '-xzf', target, '-C', base)
         folder = base / f'Galeforce-{VERSION}'
