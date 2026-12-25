@@ -113,8 +113,6 @@ void gs_main(void* arg)
 
 namespace xdh {
 
-u32 os_main_thread() { return g_threads.empty() ? 0 : g_threads[0]->guest; }
-
 void os_init()
 {
     fibers_init();

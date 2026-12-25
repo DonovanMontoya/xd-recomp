@@ -47,13 +47,6 @@ inline void wrf32(u32 a, float f)
     wr32(a, v);
 }
 inline u64 rd64(u32 a) { return (u64(rd32(a)) << 32) | rd32(a + 4); }
-inline double rdf64(u32 a)
-{
-    u64 v = rd64(a);
-    double d;
-    std::memcpy(&d, &v, 8);
-    return d;
-}
 
 std::string guest_string(u32 address, size_t limit = 4096);
 
@@ -111,7 +104,6 @@ bool interrupts_enabled();
 // The OS thread scheduler: runs other ready OS threads (cooperative).
 void os_yield();
 void os_init();
-u32 os_main_thread();
 
 void os_pump_alarms();
 
